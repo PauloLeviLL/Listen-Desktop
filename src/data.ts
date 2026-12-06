@@ -83,18 +83,17 @@ export interface RecentItem {
 export const TRACKS: Track[] = [
   {
     id: 'tr-1',
-    title: 'Infinito amor',
+    title: 'Em Tudo Que É Belo',
     artist: 'Jorge Vercillo',
     album: 'Em Tudo Que É Belo',
-    contextTitle: 'Levi e Lice',
-    duration: 275,
+    duration: 214,
     coverKey: 'infinito',
+    contextTitle: 'Reprodução de teste',
+    lyrics: [],
     credits: [
       { role: 'Artista principal', name: 'Jorge Vercillo' },
-      { role: 'Composição', name: 'Jorge Vercillo' },
-      { role: 'Produção musical', name: 'Jorge Vercillo, André Neiva' },
     ],
-    lyrics: [],
+    audioUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
   },
   {
     id: 'tr-2',

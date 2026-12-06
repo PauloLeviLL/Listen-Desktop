@@ -11,6 +11,7 @@ interface LibrarySidebarProps {
   activeItemId: string;
   playingTrackId: string;
   isPlaying: boolean;
+  onCreateClick?: () => void;
   onToggleExpanded: (next: boolean) => void;
   onSelectFilter: (filter: LibraryType | null) => void;
   onFocusSearch: () => void;
@@ -24,6 +25,7 @@ export function LibrarySidebar({
   activeItemId,
   playingTrackId,
   isPlaying,
+  onCreateClick,
   onToggleExpanded,
   onSelectFilter,
   onFocusSearch,
@@ -46,14 +48,17 @@ export function LibrarySidebar({
               <Library className="size-5" />
               <span className="text-sm font-semibold tracking-tight">Sua Biblioteca</span>
             </button>
+
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                onClick={onCreateClick}
                 className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal"
               >
                 <Plus className="size-3.5" />
                 Criar
               </button>
+
               <IconButton
                 label="Recolher biblioteca"
                 onClick={() => onToggleExpanded(false)}

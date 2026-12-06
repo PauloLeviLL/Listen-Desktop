@@ -200,6 +200,7 @@ export default function App() {
           activeItemId={activeLibraryId}
           playingTrackId={player.trackId}
           isPlaying={player.playing}
+          onCreateClick={() => fileInputRef.current?.click()}
           onToggleExpanded={setSidebarExpanded}
           onSelectFilter={setLibraryFilter}
           onFocusSearch={() => searchInputRef.current?.focus()}
