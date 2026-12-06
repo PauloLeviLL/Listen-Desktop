@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { CatalogFeed } from './components/CatalogFeed.tsx';
 import type { SectionTab } from './components/CatalogFeed.tsx';
 import { LibrarySidebar } from './components/LibrarySidebar.tsx';
@@ -7,12 +7,15 @@ import type { PanelTab } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { INITIAL_LIKED, LIBRARY_ITEMS, TRACKS, getTrack, getTrackIndex } from './data.ts';
-import type { LibraryItem, LibraryType } from './data.ts';
+import type { LibraryItem, LibraryType, Track } from './data.ts';
+import { useAudioEngine } from './hooks/useAudioEngine.ts';
 import { INITIAL_PLAYER, playerReducer } from './player.ts';
 
 export default function App() {
   const [player, dispatch] = useReducer(playerReducer, INITIAL_PLAYER);
   const [liked, setLiked] = useState<ReadonlySet<string>>(() => new Set(INITIAL_LIKED));
+  const [localTracks, setLocalTracks] = useState<Track[]>([]);
+  const [durations, setDurations] = useState<Record<string, number>>({});
 
   const [section, setSection] = useState<SectionTab>('Tudo');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
@@ -25,17 +28,37 @@ export default function App() {
   const [muted, setMuted] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const track = getTrack(player.trackId);
+  const allTracks = useMemo(() => [...localTracks, ...TRACKS], [localTracks]);
+
+  const rawTrack = useMemo(
+    () => allTracks.find((t) => t.id === player.trackId) ?? getTrack(player.trackId),
+    [allTracks, player.trackId],
+  );
+
+  const track = useMemo<Track>(
+    () => ({
+      ...rawTrack,
+      duration: durations[rawTrack.id] ?? rawTrack.duration,
+    }),
+    [rawTrack, durations],
+  );
+
   const isLiked = liked.has(track.id);
 
-  useEffect(() => {
-    if (!player.playing) return;
-    const id = window.setInterval(() => {
-      dispatch({ type: 'tick', rand: Math.random() });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [player.playing]);
+  const handleDurationResolved = useCallback((trackId: string, duration: number) => {
+    setDurations((prev) => (prev[trackId] === duration ? prev : { ...prev, [trackId]: duration }));
+  }, []);
+
+  useAudioEngine({
+    player,
+    track,
+    volume,
+    muted,
+    dispatch,
+    onDurationResolved: handleDurationResolved,
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -60,10 +83,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const currentIndex = getTrackIndex(player.trackId);
+  const currentIndex = useMemo(() => {
+    const idx = allTracks.findIndex((t) => t.id === player.trackId);
+    return idx >= 0 ? idx : getTrackIndex(player.trackId);
+  }, [allTracks, player.trackId]);
+
   const orderedQueue = useMemo(
-    () => [TRACKS[currentIndex], ...TRACKS.slice(currentIndex + 1), ...TRACKS.slice(0, currentIndex)],
-    [currentIndex],
+    () => [
+      allTracks[currentIndex],
+      ...allTracks.slice(currentIndex + 1),
+      ...allTracks.slice(0, currentIndex),
+    ],
+    [allTracks, currentIndex],
   );
 
   const filteredLibrary = useMemo(() => {
@@ -80,16 +111,16 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     const base =
       section === 'Curtidas'
-        ? TRACKS.filter((t) => liked.has(t.id))
+        ? allTracks.filter((t) => liked.has(t.id))
         : section === 'Fila'
           ? orderedQueue
-          : TRACKS;
+          : allTracks;
 
     if (!q) return base;
     return base.filter((t) =>
       [t.title, t.artist, t.album].some((v) => v.toLowerCase().includes(q)),
     );
-  }, [liked, orderedQueue, searchQuery, section]);
+  }, [allTracks, liked, orderedQueue, searchQuery, section]);
 
   const play = (trackId: string) => dispatch({ type: 'play', trackId });
 
@@ -108,8 +139,48 @@ export default function App() {
     play(item.trackId);
   };
 
+  const handleImportFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+
+    const imported: Track[] = Array.from(files).map((file, idx) => {
+      const cleanName = file.name.replace(/\.[^/.]+$/, '');
+      const parts = cleanName.split(' - ');
+      const artist = parts.length > 1 ? parts[0].trim() : 'Arquivo Local';
+      const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : cleanName;
+      const credits: Track['credits'] = [{ name: artist, role: 'Artista' }];
+
+      return {
+        id: `local-${Date.now()}-${idx}`,
+        title,
+        artist,
+        album: 'Arquivos Locais',
+        duration: 180,
+        coverKey: TRACKS[idx % TRACKS.length].coverKey,
+        contextTitle: 'Arquivos Locais',
+        lyrics: [],
+        credits,
+        audioUrl: URL.createObjectURL(file),
+      };
+    });
+
+    setLocalTracks((prev) => [...imported, ...prev]);
+    dispatch({ type: 'play', trackId: imported[0].id });
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-white">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="audio/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          handleImportFiles(e.currentTarget.files);
+          e.currentTarget.value = '';
+        }}
+      />
+
       <TopBar
         searchQuery={searchQuery}
         searchInputRef={searchInputRef}

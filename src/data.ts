@@ -28,13 +28,12 @@ export interface Track {
   title: string;
   artist: string;
   album: string;
-  contextTitle: string;
-  /** Duração em segundos. */
   duration: number;
   coverKey: CoverKey;
-  credits: Credit[];
-  /** Vazio quando a letra não está disponível. */
-  lyrics: LyricLine[];
+  contextTitle: string;
+  lyrics: readonly LyricLine[];
+  credits: readonly Credit[];
+  audioUrl?: string;
 }
 
 export const FEED_FILTERS = ['Tudo', 'Músicas', 'Seguindo', 'Podcasts', 'Audiolivros'] as const;
