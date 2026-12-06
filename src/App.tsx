@@ -1,261 +1,458 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { CatalogFeed } from './components/CatalogFeed.tsx';
-import type { SectionTab } from './components/CatalogFeed.tsx';
-import { LibrarySidebar } from './components/LibrarySidebar.tsx';
-import { NowPlayingPanel } from './components/NowPlayingPanel.tsx';
-import type { PanelTab } from './components/NowPlayingPanel.tsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
+import {
+  LibrarySidebar,
+  type SidebarFilter,
+} from './components/LibrarySidebar.tsx';
+import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
-import { INITIAL_LIKED, LIBRARY_ITEMS, TRACKS, getTrack, getTrackIndex } from './data.ts';
-import type { LibraryItem, LibraryType, Track } from './data.ts';
-import { useAudioEngine } from './hooks/useAudioEngine.ts';
-import { INITIAL_PLAYER, playerReducer } from './player.ts';
+import {
+  getLikedTracks,
+  getTrackKey,
+  getTrendingTracks,
+  searchCatalogTracks,
+  toggleLikeTrack,
+  type CatalogTrack,
+  type RepeatMode,
+} from './services/listenApi.ts';
 
-export default function App() {
-  const [player, dispatch] = useReducer(playerReducer, INITIAL_PLAYER);
-  const [liked, setLiked] = useState<ReadonlySet<string>>(() => new Set(INITIAL_LIKED));
-  const [localTracks, setLocalTracks] = useState<Track[]>([]);
-  const [durations, setDurations] = useState<Record<string, number>>({});
+export function App() {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const lastPanelRef = useRef<PanelTab>('nowPlaying');
+
+  const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
+  const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
+  const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
+  const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
+  const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+
+  const [queue, setQueue] = useState<CatalogTrack[]>([]);
+  const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
+  const [volume, setVolume] = useState(80);
+  const [muted, setMuted] = useState(false);
 
   const [section, setSection] = useState<SectionTab>('Tudo');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
-  const [libraryFilter, setLibraryFilter] = useState<LibraryType | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeLibraryId, setActiveLibraryId] = useState('lib-1');
+  const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter | null>(null);
   const [panel, setPanel] = useState<PanelTab | null>('nowPlaying');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [volume, setVolume] = useState(76);
-  const [muted, setMuted] = useState(false);
+  // Carrega faixas em alta da Audius e curtidas salvas no PostgreSQL
+  useEffect(() => {
+    let active = true;
 
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+    async function loadInitial() {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const [trendingData, likesData] = await Promise.all([
+          getTrendingTracks(),
+          getLikedTracks(),
+        ]);
+        if (!active) return;
 
-  const allTracks = useMemo(() => [...localTracks, ...TRACKS], [localTracks]);
+        setTrendingTracks(trendingData);
+        setQueue(trendingData);
+        setLikedTracks(likesData);
+        setLikedIds(new Set(likesData.map((item) => item.externalId)));
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Erro ao conectar na API');
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    }
 
-  const rawTrack = useMemo(
-    () => allTracks.find((t) => t.id === player.trackId) ?? getTrack(player.trackId),
-    [allTracks, player.trackId],
-  );
-
-  const track = useMemo<Track>(
-    () => ({
-      ...rawTrack,
-      duration: durations[rawTrack.id] ?? rawTrack.duration,
-    }),
-    [rawTrack, durations],
-  );
-
-  const isLiked = liked.has(track.id);
-
-  const handleDurationResolved = useCallback((trackId: string, duration: number) => {
-    setDurations((prev) => (prev[trackId] === duration ? prev : { ...prev, [trackId]: duration }));
+    void loadInitial();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useAudioEngine({
-    player,
-    track,
-    volume,
-    muted,
-    dispatch,
-    onDurationResolved: handleDurationResolved,
-  });
-
+  // Atalho Ctrl+K para buscar
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        window.requestAnimationFrame(() => searchInputRef.current?.focus());
-        return;
+        searchInputRef.current?.focus();
       }
-      if (e.code !== 'Space') return;
-
-      const target = e.target;
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || target.isContentEditable) {
-          return;
-        }
-      }
-      e.preventDefault();
-      dispatch({ type: 'toggle' });
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const currentIndex = useMemo(() => {
-    const idx = allTracks.findIndex((t) => t.id === player.trackId);
-    return idx >= 0 ? idx : getTrackIndex(player.trackId);
-  }, [allTracks, player.trackId]);
+  // Sincroniza volume e mute no <audio>
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = muted;
+    audio.volume = Math.min(1, Math.max(0, volume / 100));
+  }, [volume, muted]);
 
-  const orderedQueue = useMemo(
-    () => [
-      allTracks[currentIndex],
-      ...allTracks.slice(currentIndex + 1),
-      ...allTracks.slice(0, currentIndex),
-    ],
-    [allTracks, currentIndex],
+  const playTrackItem = useCallback(
+    async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[]) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      const targetKey = getTrackKey(track);
+      const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+
+      if (nextQueue && nextQueue.length > 0) {
+        setQueue([...nextQueue]);
+      }
+
+      if (targetKey === currentKey && audio.src) {
+        if (audio.paused) {
+          await audio.play().catch(() => {});
+        } else {
+          audio.pause();
+        }
+        return;
+      }
+
+      setCurrentTrack(track);
+      setCurrentTime(0);
+      setDuration(track.durationSeconds || 0);
+      setError(null);
+
+      try {
+        audio.src = track.streamUrl;
+        audio.load();
+        await audio.play();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Falha ao reproduzir áudio');
+      }
+    },
+    [currentTrack],
   );
 
-  const filteredLibrary = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return LIBRARY_ITEMS.filter((item) => {
-      const matchesType = libraryFilter === null || item.type === libraryFilter;
-      const matchesQuery =
-        !q || item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q);
-      return matchesType && matchesQuery;
+  const handleNext = useCallback(
+    (auto = false) => {
+      if (!currentTrack || queue.length === 0) return;
+
+      if (auto && repeat === 'one') {
+        const audio = audioRef.current;
+        if (audio) {
+          audio.currentTime = 0;
+          void audio.play().catch(() => {});
+        }
+        return;
+      }
+
+      const currentKey = getTrackKey(currentTrack);
+
+      if (shuffle) {
+        const candidates = queue.filter((t) => getTrackKey(t) !== currentKey);
+        if (candidates.length > 0) {
+          const picked = candidates[Math.floor(Math.random() * candidates.length)];
+          void playTrackItem(picked);
+          return;
+        }
+      }
+
+      const idx = queue.findIndex((t) => getTrackKey(t) === currentKey);
+      const isLast = idx >= queue.length - 1;
+
+      if (auto && isLast && repeat === 'off') {
+        setIsPlaying(false);
+        return;
+      }
+
+      const nextIndex = idx >= 0 ? (idx + 1) % queue.length : 0;
+      void playTrackItem(queue[nextIndex]);
+    },
+    [currentTrack, queue, repeat, shuffle, playTrackItem],
+  );
+
+  const handlePrev = useCallback(() => {
+    if (!currentTrack || queue.length === 0) return;
+    const audio = audioRef.current;
+
+    if (audio && audio.currentTime > 4) {
+      audio.currentTime = 0;
+      setCurrentTime(0);
+      return;
+    }
+
+    const currentKey = getTrackKey(currentTrack);
+    const idx = queue.findIndex((t) => getTrackKey(t) === currentKey);
+    const prevIndex = idx > 0 ? idx - 1 : queue.length - 1;
+    void playTrackItem(queue[prevIndex]);
+  }, [currentTrack, queue, playTrackItem]);
+
+  // Eventos do <audio>
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
+    const onLoadedMetadata = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+      }
+    };
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onEnded = () => handleNext(true);
+
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onEnded);
+
+    return () => {
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onEnded);
+    };
+  }, [handleNext]);
+
+  // Integração com teclas de mídia do sistema
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || !currentTrack) return;
+
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      artwork: currentTrack.artworkUrl
+        ? [{ src: currentTrack.artworkUrl, sizes: '480x480', type: 'image/jpeg' }]
+        : [],
     });
-  }, [libraryFilter, searchQuery]);
-
-  const filteredTracks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const base =
-      section === 'Curtidas'
-        ? allTracks.filter((t) => liked.has(t.id))
-        : section === 'Fila'
-          ? orderedQueue
-          : allTracks;
-
-    if (!q) return base;
-    return base.filter((t) =>
-      [t.title, t.artist, t.album].some((v) => v.toLowerCase().includes(q)),
-    );
-  }, [allTracks, liked, orderedQueue, searchQuery, section]);
-
-  const play = (trackId: string) => dispatch({ type: 'play', trackId });
-
-  const toggleLike = (trackId: string) => {
-    setLiked((prev) => {
-      const next = new Set(prev);
-      if (next.has(trackId)) next.delete(trackId);
-      else next.add(trackId);
-      return next;
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    navigator.mediaSession.setActionHandler('play', () => {
+      void audioRef.current?.play().catch(() => {});
     });
+    navigator.mediaSession.setActionHandler('pause', () => {
+      audioRef.current?.pause();
+    });
+    navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
+    navigator.mediaSession.setActionHandler('nexttrack', () => handleNext(false));
+  }, [currentTrack, isPlaying, handlePrev, handleNext]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+    if (audio.paused) {
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [currentTrack]);
+
+  const handleSeek = useCallback((seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = seconds;
+    setCurrentTime(seconds);
+  }, []);
+
+  const handleSearchChange = useCallback(async (value: string) => {
+    setSearchQuery(value);
+    if (!value.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    setIsLoading(true);
+    setError(null);
+    try {
+      const results = await searchCatalogTracks(value);
+      setSearchResults(results);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro na busca');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const handleToggleLike = useCallback(
+    async (track: CatalogTrack) => {
+      if (track.isLocal) return;
+
+      const wasLiked = likedIds.has(track.externalId);
+
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (wasLiked) next.delete(track.externalId);
+        else next.add(track.externalId);
+        return next;
+      });
+
+      setLikedTracks((prev) => {
+        if (wasLiked) {
+          return prev.filter((item) => item.externalId !== track.externalId);
+        }
+        const exists = prev.some((item) => item.externalId === track.externalId);
+        return exists ? prev : [track, ...prev];
+      });
+
+      try {
+        await toggleLikeTrack(track);
+        const freshLikes = await getLikedTracks();
+        setLikedTracks(freshLikes);
+        setLikedIds(new Set(freshLikes.map((item) => item.externalId)));
+      } catch {
+        const freshLikes = await getLikedTracks().catch(() => []);
+        setLikedTracks(freshLikes);
+        setLikedIds(new Set(freshLikes.map((item) => item.externalId)));
+      }
+    },
+    [likedIds],
+  );
+
+  const handleImportLocalFiles = useCallback(
+    (files: FileList) => {
+      const imported: CatalogTrack[] = Array.from(files).map((file, index) => ({
+        provider: 'local',
+        externalId: `${file.name}-${file.size}-${Date.now()}-${index}`,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        artist: 'Arquivo Local',
+        album: 'Biblioteca Local',
+        durationSeconds: 0,
+        artworkUrl: null,
+        streamUrl: URL.createObjectURL(file),
+        isLocal: true,
+      }));
+
+      if (imported.length === 0) return;
+
+      setLocalTracks((prev) => [...imported, ...prev]);
+      setSidebarFilter('Locais');
+      void playTrackItem(imported[0], imported);
+    },
+    [playTrackItem],
+  );
+
+  const handleTogglePanel = (tab: PanelTab) => {
+    if (panel === tab) {
+      setPanel(null);
+    } else {
+      lastPanelRef.current = tab;
+      setPanel(tab);
+    }
   };
 
-  const handleSelectLibraryItem = (item: LibraryItem) => {
-    setActiveLibraryId(item.id);
-    if (!sidebarExpanded) setSidebarExpanded(true);
-    play(item.trackId);
+  const handleToggleSidebarPanel = () => {
+    setPanel((prev) => (prev === null ? lastPanelRef.current : null));
   };
 
-  const handleImportFiles = (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-
-    const imported: Track[] = Array.from(files).map((file, idx) => {
-      const cleanName = file.name.replace(/\.[^/.]+$/, '');
-      const parts = cleanName.split(' - ');
-      const artist = parts.length > 1 ? parts[0].trim() : 'Arquivo Local';
-      const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : cleanName;
-      const credits: Track['credits'] = [{ name: artist, role: 'Artista' }];
-
-      return {
-        id: `local-${Date.now()}-${idx}`,
-        title,
-        artist,
-        album: 'Arquivos Locais',
-        duration: 180,
-        coverKey: TRACKS[idx % TRACKS.length].coverKey,
-        contextTitle: 'Arquivos Locais',
-        lyrics: [],
-        credits,
-        audioUrl: URL.createObjectURL(file),
-      };
-    });
-
-    setLocalTracks((prev) => [...imported, ...prev]);
-    dispatch({ type: 'play', trackId: imported[0].id });
-  };
+  const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+  const isCurrentLiked = currentTrack ? likedIds.has(currentTrack.externalId) : false;
+  const currentIndex = currentKey
+    ? queue.findIndex((item) => getTrackKey(item) === currentKey)
+    : -1;
+  const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 8);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-white">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="audio/*"
-        multiple
-        hidden
-        onChange={(e) => {
-          handleImportFiles(e.currentTarget.files);
-          e.currentTarget.value = '';
-        }}
-      />
+    <div className="flex h-screen flex-col overflow-hidden bg-canvas text-white">
+      <audio ref={audioRef} preload="metadata" />
 
       <TopBar
         searchQuery={searchQuery}
         searchInputRef={searchInputRef}
-        onSearchChange={setSearchQuery}
-        onClearSearch={() => setSearchQuery('')}
+        onSearchChange={(val) => void handleSearchChange(val)}
+        onClearSearch={() => {
+          setSearchQuery('');
+          setSearchResults([]);
+        }}
         onHomeClick={() => {
           setSearchQuery('');
+          setSearchResults([]);
           setSection('Tudo');
         }}
       />
 
-      <div className="flex min-h-0 flex-1 gap-2 bg-canvas px-2 pb-2">
+      <div className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <LibrarySidebar
           expanded={sidebarExpanded}
-          items={filteredLibrary}
-          activeFilter={libraryFilter}
-          activeItemId={activeLibraryId}
-          playingTrackId={player.trackId}
-          isPlaying={player.playing}
-          onCreateClick={() => fileInputRef.current?.click()}
+          likedTracks={likedTracks}
+          trendingTracks={trendingTracks}
+          localTracks={localTracks}
+          activeFilter={sidebarFilter}
+          currentTrackKey={currentKey}
+          isPlaying={isPlaying}
           onToggleExpanded={setSidebarExpanded}
-          onSelectFilter={setLibraryFilter}
+          onSelectFilter={setSidebarFilter}
+          onOpenLikesTab={() => setSection('Curtidas')}
           onFocusSearch={() => searchInputRef.current?.focus()}
-          onSelectItem={handleSelectLibraryItem}
+          onImportLocalFiles={handleImportLocalFiles}
+          onPlayTrack={(track, list) => void playTrackItem(track, list)}
         />
 
         <CatalogFeed
           section={section}
           searchQuery={searchQuery}
-          tracks={filteredTracks}
-          currentTrackId={player.trackId}
-          isPlaying={player.playing}
-          likedIds={liked}
+          trendingTracks={trendingTracks}
+          searchResults={searchResults}
+          likedTracks={likedTracks}
+          queueTracks={queue}
+          currentTrackKey={currentKey}
+          isPlaying={isPlaying}
+          isLoading={isLoading}
+          error={error}
+          likedIds={likedIds}
           onSelectSection={setSection}
-          onPlayTrack={play}
-          onToggleLike={toggleLike}
+          onPlayTrack={(track, list) => void playTrackItem(track, list)}
+          onToggleLike={(track) => void handleToggleLike(track)}
         />
 
         {panel !== null && (
           <NowPlayingPanel
             panel={panel}
-            track={track}
-            currentTime={player.time}
-            isLiked={isLiked}
-            upNext={orderedQueue.slice(1)}
+            track={currentTrack}
+            isLiked={isCurrentLiked}
+            upNext={upNext}
             onClose={() => setPanel(null)}
-            onToggleLike={toggleLike}
-            onSeek={(time) => dispatch({ type: 'seek', time })}
-            onPlayTrack={play}
+            onToggleLike={(track) => void handleToggleLike(track)}
+            onPlayTrack={(track, list) => void playTrackItem(track, list)}
           />
         )}
       </div>
 
       <PlayerBar
-        player={player}
-        track={track}
-        isLiked={isLiked}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        shuffle={shuffle}
+        repeat={repeat}
+        isLiked={isCurrentLiked}
         panel={panel}
         volume={volume}
         muted={muted}
-        onToggleLike={toggleLike}
-        onToggleShuffle={() => dispatch({ type: 'toggleShuffle' })}
-        onPrev={() => dispatch({ type: 'prev' })}
-        onTogglePlay={() => dispatch({ type: 'toggle' })}
-        onNext={() => dispatch({ type: 'next', rand: Math.random() })}
-        onCycleRepeat={() => dispatch({ type: 'cycleRepeat' })}
-        onSeek={(time) => dispatch({ type: 'seek', time })}
-        onTogglePanel={(tab) => setPanel((prev) => (prev === tab ? null : tab))}
-        onToggleSidebarPanel={() => setPanel((prev) => (prev === null ? 'nowPlaying' : null))}
-        onToggleMute={() => setMuted((m) => !m)}
-        onChangeVolume={(value) => {
-          setVolume(value);
+        onToggleLike={(track) => void handleToggleLike(track)}
+        onToggleShuffle={() => setShuffle((prev) => !prev)}
+        onPrev={handlePrev}
+        onTogglePlayPause={handleTogglePlayPause}
+        onNext={() => handleNext(false)}
+        onCycleRepeat={() =>
+          setRepeat((prev) =>
+            prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off',
+          )
+        }
+        onSeek={handleSeek}
+        onTogglePanel={handleTogglePanel}
+        onToggleSidebarPanel={handleToggleSidebarPanel}
+        onToggleMute={() => setMuted((prev) => !prev)}
+        onChangeVolume={(val) => {
           setMuted(false);
+          setVolume(val);
         }}
       />
     </div>
   );
 }
+
+export default App;

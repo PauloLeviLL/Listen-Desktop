@@ -1,14 +1,25 @@
 import type { ReactNode } from 'react';
 import { Heart, Pause, Play } from 'lucide-react';
-import { AlbumArt } from '../covers.tsx';
-import { DAILY_MIXES, FAVORITE_ALBUMS, LIBRARY_ITEMS } from '../data.ts';
-import type { CoverKey, Track } from '../data.ts';
-import { formatTime } from '../player.ts';
+import { AlbumArt, type CoverKey } from '../covers.tsx';
+import {
+  formatTime,
+  getTrackKey,
+  type CatalogTrack,
+} from '../services/listenApi.ts';
 
-export type SectionTab = 'Tudo' | 'Músicas' | 'Fila' | 'Álbuns' | 'Artistas' | 'Curtidas';
+export type SectionTab = 'Tudo' | 'Músicas' | 'Fila' | 'Curtidas';
 
-const SECTION_TABS: SectionTab[] = ['Tudo', 'Músicas', 'Fila', 'Álbuns', 'Artistas', 'Curtidas'];
-const CARD_GRID = 'mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+const SECTION_TABS: SectionTab[] = ['Tudo', 'Músicas', 'Fila', 'Curtidas'];
+const CARD_GRID =
+  'mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
+const FALLBACK_KEYS: readonly CoverKey[] = [
+  'mix01',
+  'mix02',
+  'mix03',
+  'mix04',
+  'polyphia',
+  'infinito',
+];
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -18,15 +29,14 @@ function getGreeting(): string {
 }
 
 interface MediaCardProps {
+  track: CatalogTrack;
   coverKey: CoverKey;
-  title: string;
-  subtitle: string;
   badge?: string;
   active: boolean;
   onPlay: () => void;
 }
 
-function MediaCard({ coverKey, title, subtitle, badge, active, onPlay }: MediaCardProps) {
+function MediaCard({ track, coverKey, badge, active, onPlay }: MediaCardProps) {
   return (
     <button
       type="button"
@@ -38,7 +48,12 @@ function MediaCard({ coverKey, title, subtitle, badge, active, onPlay }: MediaCa
       }`}
     >
       <span className="relative block aspect-square w-full overflow-hidden rounded-md">
-        <AlbumArt coverKey={coverKey} className="size-full rounded-md" />
+        <AlbumArt
+          artworkUrl={track.artworkUrl}
+          alt={track.title}
+          coverKey={coverKey}
+          className="size-full rounded-md"
+        />
         {badge && (
           <span className="absolute left-2 top-2 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
             {badge}
@@ -59,9 +74,11 @@ function MediaCard({ coverKey, title, subtitle, badge, active, onPlay }: MediaCa
         </span>
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[13px] font-medium text-white">{title}</span>
+        <span className="block truncate text-[13px] font-medium text-white">
+          {track.title}
+        </span>
         <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-pale-slate">
-          {subtitle}
+          {track.artist}
         </span>
       </span>
     </button>
@@ -69,8 +86,9 @@ function MediaCard({ coverKey, title, subtitle, badge, active, onPlay }: MediaCa
 }
 
 interface TrackRowProps {
-  track: Track;
+  track: CatalogTrack;
   index: number;
+  coverKey: CoverKey;
   current: boolean;
   playing: boolean;
   liked: boolean;
@@ -78,7 +96,16 @@ interface TrackRowProps {
   onToggleLike: () => void;
 }
 
-function TrackRow({ track, index, current, playing, liked, onPlay, onToggleLike }: TrackRowProps) {
+function TrackRow({
+  track,
+  index,
+  coverKey,
+  current,
+  playing,
+  liked,
+  onPlay,
+  onToggleLike,
+}: TrackRowProps) {
   return (
     <div
       className={`group flex items-center gap-3.5 px-4 py-2.5 transition-colors ${
@@ -107,7 +134,12 @@ function TrackRow({ track, index, current, playing, liked, onPlay, onToggleLike 
             index + 1
           )}
         </span>
-        <AlbumArt coverKey={track.coverKey} className="size-10 shrink-0 rounded" />
+        <AlbumArt
+          artworkUrl={track.artworkUrl}
+          alt={track.title}
+          coverKey={coverKey}
+          className="size-10 shrink-0 rounded"
+        />
         <span className="min-w-0 flex-1">
           <span
             className={`block truncate text-[13px] ${
@@ -123,21 +155,23 @@ function TrackRow({ track, index, current, playing, liked, onPlay, onToggleLike 
         </span>
       </button>
 
-      <button
-        type="button"
-        aria-label={liked ? 'Remover das curtidas' : 'Curtir faixa'}
-        onClick={onToggleLike}
-        className={`grid size-7 shrink-0 place-items-center rounded-full transition-opacity ${
-          liked
-            ? 'text-white opacity-100'
-            : 'text-white/55 opacity-0 hover:text-white group-hover:opacity-100'
-        }`}
-      >
-        <Heart className={`size-3.5 ${liked ? 'fill-white' : ''}`} />
-      </button>
+      {!track.isLocal && (
+        <button
+          type="button"
+          aria-label={liked ? 'Remover das curtidas' : 'Curtir faixa'}
+          onClick={onToggleLike}
+          className={`grid size-7 shrink-0 place-items-center rounded-full transition-opacity ${
+            liked
+              ? 'text-white opacity-100'
+              : 'text-white/55 opacity-0 hover:text-white group-hover:opacity-100'
+          }`}
+        >
+          <Heart className={`size-3.5 ${liked ? 'fill-white' : ''}`} />
+        </button>
+      )}
 
       <span className="w-10 shrink-0 text-right text-xs tabular-nums text-pale-slate">
-        {formatTime(track.duration)}
+        {formatTime(track.durationSeconds)}
       </span>
     </div>
   );
@@ -146,21 +180,31 @@ function TrackRow({ track, index, current, playing, liked, onPlay, onToggleLike 
 interface CatalogFeedProps {
   section: SectionTab;
   searchQuery: string;
-  tracks: readonly Track[];
-  currentTrackId: string;
+  trendingTracks: readonly CatalogTrack[];
+  searchResults: readonly CatalogTrack[];
+  likedTracks: readonly CatalogTrack[];
+  queueTracks: readonly CatalogTrack[];
+  currentTrackKey: string | null;
   isPlaying: boolean;
+  isLoading: boolean;
+  error: string | null;
   likedIds: ReadonlySet<string>;
   onSelectSection: (tab: SectionTab) => void;
-  onPlayTrack: (trackId: string) => void;
-  onToggleLike: (trackId: string) => void;
+  onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
+  onToggleLike: (track: CatalogTrack) => void;
 }
 
 export function CatalogFeed({
   section,
   searchQuery,
-  tracks,
-  currentTrackId,
+  trendingTracks,
+  searchResults,
+  likedTracks,
+  queueTracks,
+  currentTrackKey,
   isPlaying,
+  isLoading,
+  error,
   likedIds,
   onSelectSection,
   onPlayTrack,
@@ -168,151 +212,147 @@ export function CatalogFeed({
 }: CatalogFeedProps) {
   const greeting = getGreeting();
   const trimmedQuery = searchQuery.trim();
-  const isActive = (trackId: string) => currentTrackId === trackId && isPlaying;
-  const artistItems = LIBRARY_ITEMS.filter((item) => item.isArtist);
+  const isActive = (track: CatalogTrack) =>
+    currentTrackKey === getTrackKey(track) && isPlaying;
 
   let content: ReactNode;
 
-  if (trimmedQuery && section === 'Tudo') {
+  if (error) {
+    content = (
+      <div className="rounded-lg border border-red-900/70 bg-surface px-4 py-3 text-xs text-red-300">
+        {error}
+      </div>
+    );
+  } else if (isLoading && trendingTracks.length === 0) {
+    content = (
+      <div className="rounded-lg border border-line bg-panel py-14 text-center text-xs text-pale-slate">
+        Carregando catálogo da Audius...
+      </div>
+    );
+  } else if (trimmedQuery && section === 'Tudo') {
     content = (
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-base font-semibold text-white">Resultados para “{trimmedQuery}”</h2>
+          <h2 className="text-base font-semibold text-white">
+            Resultados para “{trimmedQuery}”
+          </h2>
           <span className="text-xs tabular-nums text-pale-slate">
-            {tracks.length} {tracks.length === 1 ? 'faixa' : 'faixas'}
+            {searchResults.length} {searchResults.length === 1 ? 'faixa' : 'faixas'}
           </span>
         </div>
-        {tracks.length === 0 ? (
+        {searchResults.length === 0 ? (
           <div className="rounded-lg border border-dashed border-line py-14 text-center text-sm text-pale-slate">
-            Nenhuma faixa encontrada.
+            Nenhuma faixa encontrada na Audius.
           </div>
         ) : (
           <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel">
-            {tracks.map((t, i) => (
-              <TrackRow
-                key={t.id}
-                track={t}
-                index={i}
-                current={currentTrackId === t.id}
-                playing={isPlaying}
-                liked={likedIds.has(t.id)}
-                onPlay={() => onPlayTrack(t.id)}
-                onToggleLike={() => onToggleLike(t.id)}
-              />
-            ))}
+            {searchResults.map((t, i) => {
+              const key = getTrackKey(t);
+              return (
+                <TrackRow
+                  key={key}
+                  track={t}
+                  index={i}
+                  coverKey={FALLBACK_KEYS[i % FALLBACK_KEYS.length]}
+                  current={currentTrackKey === key}
+                  playing={isPlaying}
+                  liked={likedIds.has(t.externalId)}
+                  onPlay={() => onPlayTrack(t, searchResults)}
+                  onToggleLike={() => onToggleLike(t)}
+                />
+              );
+            })}
           </div>
         )}
       </section>
     );
   } else if (section === 'Tudo') {
+    const spotlight = trendingTracks.slice(0, 5);
+    const moreTrending = trendingTracks.slice(5, 15);
+
     content = (
       <div className="space-y-7">
         <section className="space-y-2">
           <span className="block text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
             {greeting}
           </span>
-          <h1 className="text-xl font-semibold tracking-tight text-white">Feito para você</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            Em alta na Audius
+          </h1>
           <div className={CARD_GRID}>
-            {DAILY_MIXES.map((mix) => (
+            {spotlight.map((track, idx) => (
               <MediaCard
-                key={mix.id}
-                coverKey={mix.coverKey}
-                title={mix.title}
-                subtitle={mix.artists}
-                badge={mix.number}
-                active={isActive(mix.trackId)}
-                onPlay={() => onPlayTrack(mix.trackId)}
+                key={getTrackKey(track)}
+                track={track}
+                coverKey={FALLBACK_KEYS[idx % FALLBACK_KEYS.length]}
+                badge={`0${idx + 1}`}
+                active={isActive(track)}
+                onPlay={() => onPlayTrack(track, trendingTracks)}
               />
             ))}
           </div>
         </section>
 
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold tracking-tight text-white">Álbuns e destaques</h2>
-          <div className={CARD_GRID}>
-            {FAVORITE_ALBUMS.map((album) => (
-              <MediaCard
-                key={album.id}
-                coverKey={album.coverKey}
-                title={album.title}
-                subtitle={`${album.year} • ${album.artist}`}
-                active={isActive(album.trackId)}
-                onPlay={() => onPlayTrack(album.trackId)}
-              />
-            ))}
-          </div>
-        </section>
+        {moreTrending.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-lg font-semibold tracking-tight text-white">
+              Mais faixas em destaque
+            </h2>
+            <div className={CARD_GRID}>
+              {moreTrending.map((track, idx) => (
+                <MediaCard
+                  key={getTrackKey(track)}
+                  track={track}
+                  coverKey={FALLBACK_KEYS[(idx + 1) % FALLBACK_KEYS.length]}
+                  active={isActive(track)}
+                  onPlay={() => onPlayTrack(track, trendingTracks)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     );
-  } else if (section === 'Álbuns') {
-    content = (
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold tracking-tight text-white">Álbuns</h2>
-        <div className={CARD_GRID}>
-          {FAVORITE_ALBUMS.map((album) => (
-            <MediaCard
-              key={album.id}
-              coverKey={album.coverKey}
-              title={album.title}
-              subtitle={`${album.year} • ${album.artist}`}
-              active={isActive(album.trackId)}
-              onPlay={() => onPlayTrack(album.trackId)}
-            />
-          ))}
-        </div>
-      </section>
-    );
-  } else if (section === 'Artistas') {
-    content = (
-      <section className="space-y-2">
-        <h2 className="text-lg font-semibold tracking-tight text-white">Artistas</h2>
-        <div className={CARD_GRID}>
-          {artistItems.map((artist) => (
-            <button
-              key={artist.id}
-              type="button"
-              onClick={() => onPlayTrack(artist.trackId)}
-              className="flex flex-col items-center gap-2.5 rounded-lg border border-transparent bg-surface/60 p-4 text-center transition-colors hover:border-line hover:bg-surface"
-            >
-              <AlbumArt coverKey={artist.coverKey} className="size-24 rounded-full" />
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium text-white">{artist.title}</div>
-                <div className="truncate text-xs text-pale-slate">{artist.subtitle}</div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
-    );
   } else {
+    const activeList: readonly CatalogTrack[] =
+      section === 'Fila'
+        ? queueTracks
+        : section === 'Curtidas'
+          ? likedTracks
+          : trendingTracks;
+
     const heading =
       section === 'Fila'
-        ? `Fila (${tracks.length})`
+        ? `Fila (${activeList.length})`
         : section === 'Curtidas'
-          ? `Curtidas (${tracks.length})`
-          : 'Todas as músicas';
+          ? `Curtidas (${activeList.length})`
+          : `Todas em alta (${activeList.length})`;
 
     content = (
       <section className="space-y-3">
         <h2 className="text-lg font-semibold tracking-tight text-white">{heading}</h2>
-        {tracks.length === 0 ? (
+        {activeList.length === 0 ? (
           <div className="rounded-lg border border-dashed border-line py-14 text-center text-sm text-pale-slate">
             Nenhuma faixa por aqui ainda.
           </div>
         ) : (
           <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel">
-            {tracks.map((t, i) => (
-              <TrackRow
-                key={t.id}
-                track={t}
-                index={i}
-                current={currentTrackId === t.id}
-                playing={isPlaying}
-                liked={likedIds.has(t.id)}
-                onPlay={() => onPlayTrack(t.id)}
-                onToggleLike={() => onToggleLike(t.id)}
-              />
-            ))}
+            {activeList.map((t, i) => {
+              const key = getTrackKey(t);
+              return (
+                <TrackRow
+                  key={key}
+                  track={t}
+                  index={i}
+                  coverKey={FALLBACK_KEYS[i % FALLBACK_KEYS.length]}
+                  current={currentTrackKey === key}
+                  playing={isPlaying}
+                  liked={likedIds.has(t.externalId)}
+                  onPlay={() => onPlayTrack(t, activeList)}
+                  onToggleLike={() => onToggleLike(t)}
+                />
+              );
+            })}
           </div>
         )}
       </section>

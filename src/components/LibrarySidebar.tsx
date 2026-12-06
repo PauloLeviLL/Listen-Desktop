@@ -1,36 +1,67 @@
-import { Heart, Library, ListFilter, Maximize2, Minimize2, Pin, Plus, Search } from 'lucide-react';
+import type { ChangeEvent } from 'react';
+import {
+  FileAudio,
+  Heart,
+  Library,
+  Maximize2,
+  Minimize2,
+  Pin,
+  Plus,
+  Search,
+} from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
-import { LIBRARY_FILTERS } from '../data.ts';
-import type { LibraryItem, LibraryType } from '../data.ts';
+import { getTrackKey, type CatalogTrack } from '../services/listenApi.ts';
 import { IconButton } from './IconButton.tsx';
+
+export type SidebarFilter = 'Curtidas' | 'Em alta' | 'Locais';
+
+const SIDEBAR_FILTERS: SidebarFilter[] = ['Curtidas', 'Em alta', 'Locais'];
 
 interface LibrarySidebarProps {
   expanded: boolean;
-  items: readonly LibraryItem[];
-  activeFilter: LibraryType | null;
-  activeItemId: string;
-  playingTrackId: string;
+  likedTracks: readonly CatalogTrack[];
+  trendingTracks: readonly CatalogTrack[];
+  localTracks: readonly CatalogTrack[];
+  activeFilter: SidebarFilter | null;
+  currentTrackKey: string | null;
   isPlaying: boolean;
-  onCreateClick?: () => void;
   onToggleExpanded: (next: boolean) => void;
-  onSelectFilter: (filter: LibraryType | null) => void;
+  onSelectFilter: (filter: SidebarFilter | null) => void;
+  onOpenLikesTab: () => void;
   onFocusSearch: () => void;
-  onSelectItem: (item: LibraryItem) => void;
+  onImportLocalFiles: (files: FileList) => void;
+  onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
 }
 
 export function LibrarySidebar({
   expanded,
-  items,
+  likedTracks,
+  trendingTracks,
+  localTracks,
   activeFilter,
-  activeItemId,
-  playingTrackId,
+  currentTrackKey,
   isPlaying,
-  onCreateClick,
   onToggleExpanded,
   onSelectFilter,
+  onOpenLikesTab,
   onFocusSearch,
-  onSelectItem,
+  onImportLocalFiles,
+  onPlayTrack,
 }: LibrarySidebarProps) {
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      onImportLocalFiles(e.target.files);
+      e.target.value = '';
+    }
+  };
+
+  const sidebarList: readonly CatalogTrack[] =
+    activeFilter === 'Locais'
+      ? localTracks
+      : activeFilter === 'Em alta'
+        ? trendingTracks
+        : likedTracks;
+
   return (
     <aside
       className={`flex shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-all duration-200 ${
@@ -50,14 +81,17 @@ export function LibrarySidebar({
             </button>
 
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onCreateClick}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal"
-              >
+              <label className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal">
                 <Plus className="size-3.5" />
-                Criar
-              </button>
+                Local
+                <input
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
 
               <IconButton
                 label="Recolher biblioteca"
@@ -70,7 +104,7 @@ export function LibrarySidebar({
           </div>
 
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-3">
-            {LIBRARY_FILTERS.map((filter) => {
+            {SIDEBAR_FILTERS.map((filter) => {
               const active = activeFilter === filter;
               return (
                 <button
@@ -99,13 +133,9 @@ export function LibrarySidebar({
             >
               <Search className="size-3.5" />
             </IconButton>
-            <button
-              type="button"
-              className="flex shrink-0 items-center gap-1.5 text-xs text-pale-slate transition-colors hover:text-white"
-            >
-              Recentes
-              <ListFilter className="size-3.5" />
-            </button>
+            <span className="text-xs tabular-nums text-pale-slate">
+              {sidebarList.length} {sidebarList.length === 1 ? 'faixa' : 'faixas'}
+            </span>
           </div>
         </>
       ) : (
@@ -133,34 +163,63 @@ export function LibrarySidebar({
           expanded ? 'space-y-0.5 px-2' : 'flex flex-col items-center space-y-1.5 px-2'
         }`}
       >
-        {items.length === 0 && (
-          <p className="px-2 py-6 text-center text-xs text-pale-slate">Nada encontrado.</p>
+        {expanded && activeFilter !== 'Locais' && (
+          <button
+            type="button"
+            onClick={onOpenLikesTab}
+            className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-surface/60"
+          >
+            <span className="grid size-12 shrink-0 place-items-center rounded-md border border-line bg-surface">
+              <Heart className="size-5 fill-white text-white" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-white">
+                Músicas Curtidas
+              </span>
+              <span className="mt-0.5 flex items-center gap-1.5 text-xs text-pale-slate">
+                <Pin className="size-3 shrink-0 rotate-45 text-white/80" />
+                <span className="truncate">
+                  {likedTracks.length}{' '}
+                  {likedTracks.length === 1 ? 'faixa salva' : 'faixas salvas'}
+                </span>
+              </span>
+            </span>
+          </button>
         )}
 
-        {items.map((item) => {
-          const selected = activeItemId === item.id;
-          const playingNow = playingTrackId === item.trackId && isPlaying;
+        {sidebarList.length === 0 && (
+          <p className="px-2 py-6 text-center text-xs text-pale-slate">
+            {activeFilter === 'Locais'
+              ? 'Nenhum arquivo local importado.'
+              : 'Nenhuma faixa por aqui.'}
+          </p>
+        )}
+
+        {sidebarList.map((track) => {
+          const key = getTrackKey(track);
+          const playingNow = currentTrackKey === key && isPlaying;
 
           if (!expanded) {
             return (
               <button
-                key={item.id}
+                key={key}
                 type="button"
-                aria-label={item.title}
-                title={item.title}
-                onClick={() => onSelectItem(item)}
+                aria-label={track.title}
+                title={`${track.title} — ${track.artist}`}
+                onClick={() => onPlayTrack(track, sidebarList)}
                 className={`grid size-12 shrink-0 place-items-center rounded-lg transition-colors ${
-                  selected ? 'ring-1 ring-white/35' : 'hover:bg-surface'
+                  currentTrackKey === key ? 'ring-1 ring-white/35' : 'hover:bg-surface'
                 }`}
               >
-                {item.isLikedCollection ? (
+                {track.isLocal && !track.artworkUrl ? (
                   <span className="grid size-12 place-items-center rounded-md border border-line bg-surface">
-                    <Heart className="size-5 fill-white text-white" />
+                    <FileAudio className="size-5 text-white/80" />
                   </span>
                 ) : (
                   <AlbumArt
-                    coverKey={item.coverKey}
-                    className={`size-12 ${item.isArtist ? 'rounded-full' : 'rounded-md'}`}
+                    artworkUrl={track.artworkUrl}
+                    alt={track.title}
+                    className="size-12 rounded-md"
                   />
                 )}
               </button>
@@ -169,36 +228,38 @@ export function LibrarySidebar({
 
           return (
             <button
-              key={item.id}
+              key={key}
               type="button"
-              onClick={() => onSelectItem(item)}
+              onClick={() => onPlayTrack(track, sidebarList)}
               className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors ${
-                selected ? 'bg-surface' : 'hover:bg-surface/60'
+                currentTrackKey === key ? 'bg-surface' : 'hover:bg-surface/60'
               }`}
             >
-              {item.isLikedCollection ? (
+              {track.isLocal && !track.artworkUrl ? (
                 <span className="grid size-12 shrink-0 place-items-center rounded-md border border-line bg-surface">
-                  <Heart className="size-5 fill-white text-white" />
+                  <FileAudio className="size-5 text-white/80" />
                 </span>
               ) : (
                 <AlbumArt
-                  coverKey={item.coverKey}
-                  className={`size-12 ${item.isArtist ? 'rounded-full' : 'rounded-md'}`}
+                  artworkUrl={track.artworkUrl}
+                  alt={track.title}
+                  className="size-12 rounded-md"
                 />
               )}
+
               <span className="min-w-0 flex-1">
                 <span
                   className={`block truncate text-[13px] ${
                     playingNow ? 'font-semibold text-white' : 'font-medium text-white/90'
                   }`}
                 >
-                  {item.title}
+                  {track.title}
                 </span>
-                <span className="mt-0.5 flex items-center gap-1.5 text-xs text-pale-slate">
-                  {item.pinned && <Pin className="size-3 shrink-0 rotate-45 text-white/80" />}
-                  <span className="truncate">{item.subtitle}</span>
+                <span className="mt-0.5 block truncate text-xs text-pale-slate">
+                  {track.artist}
                 </span>
               </span>
+
               {playingNow && (
                 <span className="flex h-3 shrink-0 items-end gap-0.5 pr-1" aria-label="Tocando">
                   <span className="eq-bar-live h-2.5 w-0.5 bg-white" />
