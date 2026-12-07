@@ -24,20 +24,42 @@ export interface AuthResponse {
   user: AuthUser;
 }
 
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  coverUrl: string | null;
+  updatedAtUtc: string;
+}
+
+export interface PlaylistDetail {
+  id: string;
+  name: string;
+  description: string | null;
+  updatedAtUtc: string;
+  tracks: CatalogTrack[];
+}
+
 export type RepeatMode = 'off' | 'all' | 'one';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5000';
 const AUTH_TOKEN_KEY = 'listen_auth_token';
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(AUTH_TOKEN_KEY);
+  return localStorage.getItem(AUTH_TOKEN_KEY) ?? sessionStorage.getItem(AUTH_TOKEN_KEY);
 }
 
-export function setStoredToken(token: string | null): void {
-  if (token) {
+export function setStoredToken(token: string | null, persist = true): void {
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  sessionStorage.removeItem(AUTH_TOKEN_KEY);
+
+  if (!token) return;
+
+  if (persist) {
     localStorage.setItem(AUTH_TOKEN_KEY, token);
   } else {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
+    sessionStorage.setItem(AUTH_TOKEN_KEY, token);
   }
 }
 
@@ -149,4 +171,80 @@ export async function toggleLikeTrack(
   });
   if (!res.ok) throw new Error('Falha ao atualizar curtida no banco');
   return res.json();
+}
+
+export async function getPlaylists(): Promise<PlaylistSummary[]> {
+  const token = getStoredToken();
+  if (!token) return [];
+  const res = await fetch(`${API_BASE_URL}/api/playlists`, {
+    headers: buildAuthHeaders(token),
+  });
+  if (!res.ok) throw new Error('Falha ao carregar playlists');
+  return res.json();
+}
+
+export async function createPlaylist(
+  name: string,
+  description?: string | null,
+): Promise<PlaylistSummary> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeaders(),
+    },
+    body: JSON.stringify({ name, description: description ?? null }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.message ?? 'Falha ao criar playlist');
+  return data;
+}
+
+export async function getPlaylistDetail(playlistId: string): Promise<PlaylistDetail> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
+    headers: buildAuthHeaders(),
+  });
+  if (!res.ok) throw new Error('Falha ao carregar detalhes da playlist');
+  return res.json();
+}
+
+export async function deletePlaylist(playlistId: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(),
+  });
+  if (!res.ok) throw new Error('Falha ao excluir playlist');
+}
+
+export async function addTrackToPlaylist(
+  playlistId: string,
+  track: CatalogTrack,
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}/tracks`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeaders(),
+    },
+    body: JSON.stringify(track),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.message ?? 'Falha ao adicionar faixa na playlist');
+  }
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: string,
+  provider: string,
+  externalId: string,
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/playlists/${playlistId}/tracks/${encodeURIComponent(provider)}/${encodeURIComponent(externalId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAuthHeaders(),
+    },
+  );
+  if (!res.ok) throw new Error('Falha ao remover faixa da playlist');
 }

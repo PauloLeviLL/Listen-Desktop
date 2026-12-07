@@ -1,21 +1,45 @@
 import type { RefObject } from 'react';
-import { Bell, ChevronLeft, ChevronRight, Compass, Home, Search, Users, X } from 'lucide-react';
+import {
+  Bell,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Home,
+  LogOut,
+  Search,
+  Users,
+  X,
+} from 'lucide-react';
 import { IconButton } from './IconButton.tsx';
+import type { AuthUser } from '../services/listenApi.ts';
 
 interface TopBarProps {
   searchQuery: string;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  currentUser: AuthUser | null;
   onSearchChange: (value: string) => void;
   onClearSearch: () => void;
   onHomeClick: () => void;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function TopBar({
   searchQuery,
   searchInputRef,
+  currentUser,
   onSearchChange,
   onClearSearch,
   onHomeClick,
+  onOpenAuth,
+  onLogout,
 }: TopBarProps) {
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-canvas px-4">
@@ -90,14 +114,47 @@ export function TopBar({
         <IconButton label="Atividade de amigos" className="hover:bg-surface">
           <Users className="size-4" />
         </IconButton>
-        <button
-          type="button"
-          aria-label="Perfil"
-          title="Perfil"
-          className="grid size-8 place-items-center rounded-full border border-line bg-surface text-[11px] font-semibold tracking-wider text-white transition-colors hover:bg-gunmetal"
-        >
-          PL
-        </button>
+
+        {currentUser ? (
+          <div className="ml-1 flex items-center gap-1.5">
+            <div
+              title={`${currentUser.name} (${currentUser.email})`}
+              className="flex h-8 items-center gap-2 rounded-full border border-line bg-surface pl-1 pr-2.5 text-xs text-white"
+            >
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  className="size-6 rounded-full object-cover"
+                />
+              ) : (
+                <span className="grid size-6 place-items-center rounded-full bg-gunmetal text-[10px] font-semibold tracking-wider text-white">
+                  {getInitials(currentUser.name)}
+                </span>
+              )}
+              <span className="hidden max-w-28 truncate font-medium md:inline">
+                {currentUser.name}
+              </span>
+            </div>
+
+            <IconButton
+              label="Sair da conta"
+              onClick={onLogout}
+              className="border border-line bg-surface text-pale-slate hover:bg-gunmetal hover:text-white"
+            >
+              <LogOut className="size-3.5" />
+            </IconButton>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="ml-1 h-8 rounded-full bg-white px-3.5 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+          >
+            Entrar
+          </button>
+        )}
       </div>
     </header>
   );

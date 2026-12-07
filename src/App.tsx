@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Play, Trash2 } from 'lucide-react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
 import {
@@ -8,18 +9,28 @@ import {
 import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { AlbumArt } from './covers.tsx';
 import {
+  addTrackToPlaylist,
+  createPlaylist,
+  deletePlaylist,
+  formatTime,
   getCurrentUser,
   getLikedTracks,
+  getPlaylistDetail,
+  getPlaylists,
   getStoredToken,
   getTrackKey,
   getTrendingTracks,
+  removeTrackFromPlaylist,
   searchCatalogTracks,
   setStoredToken,
   toggleLikeTrack,
   type AuthResponse,
   type AuthUser,
   type CatalogTrack,
+  type PlaylistDetail,
+  type PlaylistSummary,
   type RepeatMode,
 } from './services/listenApi.ts';
 
@@ -36,6 +47,9 @@ export function App() {
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [activePlaylist, setActivePlaylist] = useState<PlaylistDetail | null>(null);
 
   const [queue, setQueue] = useState<CatalogTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
@@ -55,10 +69,14 @@ export function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const syncLikesForUser = useCallback(async () => {
-    const likesData = await getLikedTracks();
+  const syncUserLibrary = useCallback(async () => {
+    const [likesData, playlistsData] = await Promise.all([
+      getLikedTracks(),
+      getPlaylists(),
+    ]);
     setLikedTracks(likesData);
     setLikedIds(new Set(likesData.map((item) => item.externalId)));
+    setPlaylists(playlistsData);
   }, []);
 
   useEffect(() => {
@@ -80,13 +98,15 @@ export function App() {
             const profile = await getCurrentUser(token);
             if (!active) return;
             setCurrentUser(profile);
-            await syncLikesForUser();
+            await syncUserLibrary();
           } catch {
             setStoredToken(null);
             if (!active) return;
             setCurrentUser(null);
             setLikedTracks([]);
             setLikedIds(new Set());
+            setPlaylists([]);
+            setActivePlaylist(null);
           }
         }
       } catch (err) {
@@ -101,7 +121,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [syncLikesForUser]);
+  }, [syncUserLibrary]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -309,6 +329,7 @@ export function App() {
 
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
+    setActivePlaylist(null);
     if (!value.trim()) {
       setSearchResults([]);
       setIsLoading(false);
@@ -317,16 +338,16 @@ export function App() {
 
   const handleAuthenticated = useCallback(
     async (auth: AuthResponse) => {
-      setStoredToken(auth.accessToken);
       setCurrentUser(auth.user);
       try {
-        await syncLikesForUser();
+        await syncUserLibrary();
       } catch {
         setLikedTracks([]);
         setLikedIds(new Set());
+        setPlaylists([]);
       }
     },
-    [syncLikesForUser],
+    [syncUserLibrary],
   );
 
   const handleLogout = useCallback(() => {
@@ -334,6 +355,8 @@ export function App() {
     setCurrentUser(null);
     setLikedTracks([]);
     setLikedIds(new Set());
+    setPlaylists([]);
+    setActivePlaylist(null);
   }, []);
 
   const handleToggleLike = useCallback(
@@ -364,12 +387,92 @@ export function App() {
 
       try {
         await toggleLikeTrack(track);
-        await syncLikesForUser();
+        await syncUserLibrary();
       } catch {
-        await syncLikesForUser().catch(() => {});
+        await syncUserLibrary().catch(() => {});
       }
     },
-    [currentUser, likedIds, syncLikesForUser],
+    [currentUser, likedIds, syncUserLibrary],
+  );
+
+  const handleSelectFilter = useCallback(
+    (filter: SidebarFilter | null) => {
+      setActivePlaylist(null);
+      if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setSidebarFilter(filter);
+    },
+    [currentUser],
+  );
+
+  const handleCreatePlaylist = useCallback(
+    async (name: string, description?: string) => {
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const created = await createPlaylist(name, description);
+      setPlaylists((prev) => [created, ...prev]);
+      const detail = await getPlaylistDetail(created.id);
+      setActivePlaylist(detail);
+    },
+    [currentUser],
+  );
+
+  const handleSelectPlaylist = useCallback(
+    async (playlistId: string) => {
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return;
+      }
+      setIsLoading(true);
+      setError(null);
+      try {
+        const detail = await getPlaylistDetail(playlistId);
+        setActivePlaylist(detail);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erro ao abrir playlist');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [currentUser],
+  );
+
+  const handleDeleteActivePlaylist = useCallback(async () => {
+    if (!activePlaylist) return;
+    await deletePlaylist(activePlaylist.id);
+    setPlaylists((prev) => prev.filter((p) => p.id !== activePlaylist.id));
+    setActivePlaylist(null);
+  }, [activePlaylist]);
+
+  const handleAddTrackToPlaylist = useCallback(
+    async (playlistId: string, track: CatalogTrack) => {
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return;
+      }
+      await addTrackToPlaylist(playlistId, track);
+      await syncUserLibrary();
+      if (activePlaylist?.id === playlistId) {
+        const updated = await getPlaylistDetail(playlistId);
+        setActivePlaylist(updated);
+      }
+    },
+    [currentUser, syncUserLibrary, activePlaylist],
+  );
+
+  const handleRemoveTrackFromPlaylist = useCallback(
+    async (track: CatalogTrack) => {
+      if (!activePlaylist) return;
+      await removeTrackFromPlaylist(activePlaylist.id, track.provider, track.externalId);
+      const updated = await getPlaylistDetail(activePlaylist.id);
+      setActivePlaylist(updated);
+      await syncUserLibrary();
+    },
+    [activePlaylist, syncUserLibrary],
   );
 
   const handleImportLocalFiles = useCallback(
@@ -389,6 +492,7 @@ export function App() {
       if (imported.length === 0) return;
 
       setLocalTracks((prev) => [...imported, ...prev]);
+      setActivePlaylist(null);
       setSidebarFilter('Locais');
       void playTrackItem(imported[0], imported);
     },
@@ -419,49 +523,26 @@ export function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-canvas text-white">
       <audio ref={audioRef} preload="metadata" />
 
-      <div className="relative">
-        <TopBar
-          searchQuery={searchQuery}
-          searchInputRef={searchInputRef}
-          onSearchChange={handleSearchChange}
-          onClearSearch={() => {
-            setSearchQuery('');
-            setSearchResults([]);
-            setIsLoading(false);
-          }}
-          onHomeClick={() => {
-            setSearchQuery('');
-            setSearchResults([]);
-            setIsLoading(false);
-            setSection('Tudo');
-          }}
-        />
-
-        <div className="absolute right-4 top-1/2 z-20 flex -translate-y-1/2 items-center gap-2">
-          {currentUser ? (
-            <>
-              <span className="hidden rounded-full border border-white/10 bg-[#121215] px-3 py-1 text-xs text-zinc-200 sm:inline-block">
-                {currentUser.name}
-              </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="rounded-full border border-white/15 bg-[#121215] px-3 py-1 text-xs font-medium text-zinc-300 transition hover:border-white/30 hover:text-white"
-              >
-                Sair
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="rounded-full border border-white/15 bg-[#121215] px-3.5 py-1 text-xs font-semibold text-white transition hover:border-white/35 hover:bg-white/10"
-            >
-              Entrar
-            </button>
-          )}
-        </div>
-      </div>
+      <TopBar
+        searchQuery={searchQuery}
+        searchInputRef={searchInputRef}
+        currentUser={currentUser}
+        onSearchChange={handleSearchChange}
+        onClearSearch={() => {
+          setSearchQuery('');
+          setSearchResults([]);
+          setIsLoading(false);
+        }}
+        onHomeClick={() => {
+          setSearchQuery('');
+          setSearchResults([]);
+          setActivePlaylist(null);
+          setIsLoading(false);
+          setSection('Tudo');
+        }}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onLogout={handleLogout}
+      />
 
       <div className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <LibrarySidebar
@@ -469,33 +550,144 @@ export function App() {
           likedTracks={likedTracks}
           trendingTracks={trendingTracks}
           localTracks={localTracks}
+          playlists={playlists}
+          selectedPlaylistId={activePlaylist?.id ?? null}
           activeFilter={sidebarFilter}
           currentTrackKey={currentKey}
           isPlaying={isPlaying}
           onToggleExpanded={setSidebarExpanded}
-          onSelectFilter={setSidebarFilter}
-          onOpenLikesTab={() => setSection('Curtidas')}
+          onSelectFilter={handleSelectFilter}
+          onOpenLikesTab={() => {
+            setActivePlaylist(null);
+            setSection('Curtidas');
+          }}
+          onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
+          onCreatePlaylist={handleCreatePlaylist}
           onFocusSearch={() => searchInputRef.current?.focus()}
           onImportLocalFiles={handleImportLocalFiles}
           onPlayTrack={(track, list) => void playTrackItem(track, list)}
         />
 
-        <CatalogFeed
-          section={section}
-          searchQuery={searchQuery}
-          trendingTracks={trendingTracks}
-          searchResults={searchResults}
-          likedTracks={likedTracks}
-          queueTracks={queue}
-          currentTrackKey={currentKey}
-          isPlaying={isPlaying}
-          isLoading={isLoading}
-          error={error}
-          likedIds={likedIds}
-          onSelectSection={setSection}
-          onPlayTrack={(track, list) => void playTrackItem(track, list)}
-          onToggleLike={(track) => void handleToggleLike(track)}
-        />
+        {activePlaylist ? (
+          <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+                  Playlist
+                </p>
+                <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                  {activePlaylist.name}
+                </h1>
+                {activePlaylist.description && (
+                  <p className="mt-1 text-sm text-pale-slate">
+                    {activePlaylist.description}
+                  </p>
+                )}
+                <p className="mt-2 text-xs text-pale-slate">
+                  {activePlaylist.tracks.length}{' '}
+                  {activePlaylist.tracks.length === 1 ? 'faixa' : 'faixas'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activePlaylist.tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void playTrackItem(activePlaylist.tracks[0], activePlaylist.tracks)
+                    }
+                    className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+                  >
+                    <Play className="size-3.5 fill-black" />
+                    Tocar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteActivePlaylist()}
+                  className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:border-red-500/40 hover:text-red-200"
+                >
+                  <Trash2 className="size-3.5" />
+                  Excluir
+                </button>
+              </div>
+            </div>
+
+            {activePlaylist.tracks.length === 0 ? (
+              <p className="py-12 text-center text-sm text-pale-slate">
+                Esta playlist ainda não tem faixas.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-1">
+                {activePlaylist.tracks.map((track, idx) => {
+                  const key = getTrackKey(track);
+                  const isCurrent = currentKey === key;
+                  return (
+                    <div
+                      key={key}
+                      className={`flex items-center justify-between gap-3 rounded-lg p-2 transition-colors ${
+                        isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void playTrackItem(track, activePlaylist.tracks)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
+                          {idx + 1}
+                        </span>
+                        <AlbumArt
+                          artworkUrl={track.artworkUrl}
+                          alt={track.title}
+                          className="size-10 rounded"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-white">
+                            {track.title}
+                          </span>
+                          <span className="block truncate text-xs text-pale-slate">
+                            {track.artist}
+                          </span>
+                        </span>
+                      </button>
+
+                      <span className="text-xs tabular-nums text-pale-slate">
+                        {formatTime(track.durationSeconds)}
+                      </span>
+
+                      <button
+                        type="button"
+                        aria-label="Remover da playlist"
+                        onClick={() => void handleRemoveTrackFromPlaylist(track)}
+                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </main>
+        ) : (
+          <CatalogFeed
+            section={section}
+            searchQuery={searchQuery}
+            trendingTracks={trendingTracks}
+            searchResults={searchResults}
+            likedTracks={likedTracks}
+            queueTracks={queue}
+            currentTrackKey={currentKey}
+            isPlaying={isPlaying}
+            isLoading={isLoading}
+            error={error}
+            likedIds={likedIds}
+            onSelectSection={setSection}
+            onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onToggleLike={(track) => void handleToggleLike(track)}
+          />
+        )}
 
         {panel !== null && (
           <NowPlayingPanel
@@ -509,6 +701,37 @@ export function App() {
           />
         )}
       </div>
+
+      {currentTrack && playlists.length > 0 && (
+        <div className="mx-2 mb-1.5 flex items-center justify-between rounded-lg border border-line bg-surface px-4 py-1.5 text-xs">
+          <span className="truncate text-pale-slate">
+            Faixa atual: <strong className="text-white">{currentTrack.title}</strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <label className="text-pale-slate">Adicionar à playlist:</label>
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const targetId = e.target.value;
+                e.target.value = '';
+                if (targetId) {
+                  void handleAddTrackToPlaylist(targetId, currentTrack);
+                }
+              }}
+              className="h-7 rounded border border-line bg-panel px-2 text-xs text-white outline-none focus:border-white/30"
+            >
+              <option value="" disabled>
+                Selecionar...
+              </option>
+              {playlists.map((pl) => (
+                <option key={pl.id} value={pl.id}>
+                  {pl.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       <PlayerBar
         track={currentTrack}
