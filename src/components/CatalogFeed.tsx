@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
-import { Heart, Pause, Play } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Heart, ListMusic, Pause, Play, Plus, Search } from 'lucide-react';
 import { AlbumArt, type CoverKey } from '../covers.tsx';
 import {
   formatTime,
   getTrackKey,
   type CatalogTrack,
+  type PlaylistSummary,
 } from '../services/listenApi.ts';
 
 export type SectionTab = 'Tudo' | 'Músicas' | 'Fila' | 'Curtidas';
@@ -92,8 +93,11 @@ interface TrackRowProps {
   current: boolean;
   playing: boolean;
   liked: boolean;
+  playlists: readonly PlaylistSummary[];
   onPlay: () => void;
   onToggleLike: () => void;
+  onAddToPlaylist: (playlistId: string, track: CatalogTrack) => void;
+  onQuickCreatePlaylistAndAdd: (name: string, track: CatalogTrack) => void;
 }
 
 function TrackRow({
@@ -103,13 +107,24 @@ function TrackRow({
   current,
   playing,
   liked,
+  playlists,
   onPlay,
   onToggleLike,
+  onAddToPlaylist,
+  onQuickCreatePlaylistAndAdd,
 }: TrackRowProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const [creatingName, setCreatingName] = useState('');
+
+  const filteredPlaylists = playlists.filter((p) =>
+    p.name.toLowerCase().includes(filterText.trim().toLowerCase()),
+  );
+
   return (
     <div
-      className={`group flex items-center gap-3.5 px-4 py-2.5 transition-colors ${
-        current ? 'bg-surface' : 'hover:bg-surface/70'
+      className={`group relative flex items-center gap-3.5 px-4 py-2.5 transition-colors ${
+        current || menuOpen ? 'bg-surface' : 'hover:bg-surface/70'
       }`}
     >
       <button
@@ -156,18 +171,98 @@ function TrackRow({
       </button>
 
       {!track.isLocal && (
-        <button
-          type="button"
-          aria-label={liked ? 'Remover das curtidas' : 'Curtir faixa'}
-          onClick={onToggleLike}
-          className={`grid size-7 shrink-0 place-items-center rounded-full transition-opacity ${
-            liked
-              ? 'text-white opacity-100'
-              : 'text-white/55 opacity-0 hover:text-white group-hover:opacity-100'
-          }`}
-        >
-          <Heart className={`size-3.5 ${liked ? 'fill-white' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label={liked ? 'Remover das curtidas' : 'Curtir faixa'}
+            onClick={onToggleLike}
+            className={`grid size-7 shrink-0 place-items-center rounded-full transition-opacity ${
+              liked
+                ? 'text-white opacity-100'
+                : 'text-white/55 opacity-0 hover:text-white group-hover:opacity-100'
+            }`}
+          >
+            <Heart className={`size-3.5 ${liked ? 'fill-white' : ''}`} />
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Adicionar à playlist"
+              onClick={() => {
+                setMenuOpen((prev) => !prev);
+                setFilterText('');
+              }}
+              className={`grid size-7 shrink-0 place-items-center rounded-full border border-line bg-panel text-white/75 transition-all hover:border-white/30 hover:text-white ${
+                menuOpen
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+              }`}
+            >
+              <Plus className="size-3.5" />
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 top-8 z-30 w-60 rounded-lg border border-line bg-[#121215] p-2 shadow-2xl">
+                <div className="mb-1.5 flex items-center gap-1.5 rounded border border-line bg-panel px-2 py-1">
+                  <Search className="size-3.5 text-pale-slate" />
+                  <input
+                    type="text"
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                    placeholder="Procurar uma playlist"
+                    className="w-full bg-transparent text-xs text-white placeholder-pale-slate/70 outline-none"
+                  />
+                </div>
+
+                <div className="mb-1.5 flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={creatingName}
+                    onChange={(e) => setCreatingName(e.target.value)}
+                    placeholder="Nova playlist..."
+                    className="h-7 min-w-0 flex-1 rounded border border-line bg-panel px-2 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!creatingName.trim()) return;
+                      onQuickCreatePlaylistAndAdd(creatingName.trim(), track);
+                      setCreatingName('');
+                      setMenuOpen(false);
+                    }}
+                    className="h-7 rounded bg-white px-2 text-[11px] font-semibold text-black hover:bg-zinc-200"
+                  >
+                    Criar
+                  </button>
+                </div>
+
+                <div className="max-h-40 space-y-0.5 overflow-y-auto border-t border-line pt-1">
+                  {filteredPlaylists.length === 0 ? (
+                    <p className="px-2 py-2 text-center text-[11px] text-pale-slate">
+                      Nenhuma playlist encontrada
+                    </p>
+                  ) : (
+                    filteredPlaylists.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          onAddToPlaylist(pl.id, track);
+                          setMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-white transition-colors hover:bg-surface"
+                      >
+                        <ListMusic className="size-3.5 shrink-0 text-pale-slate" />
+                        <span className="truncate">{pl.name}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       <span className="w-10 shrink-0 text-right text-xs tabular-nums text-pale-slate">
@@ -184,6 +279,7 @@ interface CatalogFeedProps {
   searchResults: readonly CatalogTrack[];
   likedTracks: readonly CatalogTrack[];
   queueTracks: readonly CatalogTrack[];
+  playlists: readonly PlaylistSummary[];
   currentTrackKey: string | null;
   isPlaying: boolean;
   isLoading: boolean;
@@ -192,6 +288,8 @@ interface CatalogFeedProps {
   onSelectSection: (tab: SectionTab) => void;
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
   onToggleLike: (track: CatalogTrack) => void;
+  onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
+  onQuickCreatePlaylistAndAdd: (name: string, track: CatalogTrack) => void;
 }
 
 export function CatalogFeed({
@@ -201,6 +299,7 @@ export function CatalogFeed({
   searchResults,
   likedTracks,
   queueTracks,
+  playlists,
   currentTrackKey,
   isPlaying,
   isLoading,
@@ -209,6 +308,8 @@ export function CatalogFeed({
   onSelectSection,
   onPlayTrack,
   onToggleLike,
+  onAddTrackToPlaylist,
+  onQuickCreatePlaylistAndAdd,
 }: CatalogFeedProps) {
   const greeting = getGreeting();
   const trimmedQuery = searchQuery.trim();
@@ -257,8 +358,11 @@ export function CatalogFeed({
                   current={currentTrackKey === key}
                   playing={isPlaying}
                   liked={likedIds.has(t.externalId)}
+                  playlists={playlists}
                   onPlay={() => onPlayTrack(t, searchResults)}
                   onToggleLike={() => onToggleLike(t)}
+                  onAddToPlaylist={onAddTrackToPlaylist}
+                  onQuickCreatePlaylistAndAdd={onQuickCreatePlaylistAndAdd}
                 />
               );
             })}
@@ -348,8 +452,11 @@ export function CatalogFeed({
                   current={currentTrackKey === key}
                   playing={isPlaying}
                   liked={likedIds.has(t.externalId)}
+                  playlists={playlists}
                   onPlay={() => onPlayTrack(t, activeList)}
                   onToggleLike={() => onToggleLike(t)}
+                  onAddToPlaylist={onAddTrackToPlaylist}
+                  onQuickCreatePlaylistAndAdd={onQuickCreatePlaylistAndAdd}
                 />
               );
             })}

@@ -1,9 +1,11 @@
-import { Heart, X } from 'lucide-react';
+import { useState } from 'react';
+import { Heart, ListMusic, Plus, X } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
   formatTime,
   getTrackKey,
   type CatalogTrack,
+  type PlaylistSummary,
 } from '../services/listenApi.ts';
 import { IconButton } from './IconButton.tsx';
 
@@ -14,8 +16,10 @@ interface NowPlayingPanelProps {
   track: CatalogTrack | null;
   isLiked: boolean;
   upNext: readonly CatalogTrack[];
+  playlists: readonly PlaylistSummary[];
   onClose: () => void;
   onToggleLike: (track: CatalogTrack) => void;
+  onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
 }
 
@@ -24,10 +28,14 @@ export function NowPlayingPanel({
   track,
   isLiked,
   upNext,
+  playlists,
   onClose,
   onToggleLike,
+  onAddTrackToPlaylist,
   onPlayTrack,
 }: NowPlayingPanelProps) {
+  const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+
   return (
     <aside className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel lg:flex xl:w-85">
       <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
@@ -108,21 +116,57 @@ export function NowPlayingPanel({
               className="aspect-square w-full rounded-lg"
             />
 
-            <div className="flex items-center justify-between gap-3">
+            <div className="relative flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="truncate text-xl font-semibold tracking-tight">{track.title}</h2>
                 <p className="truncate text-sm text-pale-slate">{track.artist}</p>
               </div>
               {!track.isLocal && (
-                <IconButton
-                  label={isLiked ? 'Remover das curtidas' : 'Curtir faixa'}
-                  active={isLiked}
-                  size="md"
-                  onClick={() => onToggleLike(track)}
-                  className="hover:bg-surface"
-                >
-                  <Heart className={`size-5 ${isLiked ? 'fill-white' : ''}`} />
-                </IconButton>
+                <div className="flex shrink-0 items-center gap-1">
+                  <IconButton
+                    label={isLiked ? 'Remover das curtidas' : 'Curtir faixa'}
+                    active={isLiked}
+                    size="md"
+                    onClick={() => onToggleLike(track)}
+                    className="hover:bg-surface"
+                  >
+                    <Heart className={`size-5 ${isLiked ? 'fill-white' : ''}`} />
+                  </IconButton>
+
+                  <IconButton
+                    label="Adicionar à playlist"
+                    size="md"
+                    onClick={() => setPlaylistMenuOpen((prev) => !prev)}
+                    className="hover:bg-surface"
+                  >
+                    <Plus className="size-5" />
+                  </IconButton>
+                </div>
+              )}
+
+              {playlistMenuOpen && !track.isLocal && (
+                <div className="absolute right-0 top-12 z-30 w-56 rounded-lg border border-line bg-[#121215] p-1.5 shadow-2xl">
+                  {playlists.length === 0 ? (
+                    <p className="px-2.5 py-2 text-xs text-pale-slate">
+                      Crie uma playlist primeiro em Sua Biblioteca.
+                    </p>
+                  ) : (
+                    playlists.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          onAddTrackToPlaylist(pl.id, track);
+                          setPlaylistMenuOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-white transition-colors hover:bg-surface"
+                      >
+                        <ListMusic className="size-3.5 shrink-0 text-pale-slate" />
+                        <span className="truncate">{pl.name}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
               )}
             </div>
 

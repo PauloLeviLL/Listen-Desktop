@@ -61,6 +61,7 @@ export function LibrarySidebar({
   onImportLocalFiles,
   onPlayTrack,
 }: LibrarySidebarProps) {
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -82,6 +83,7 @@ export function LibrarySidebar({
       setNewName('');
       setNewDescription('');
       setCreatingPlaylist(false);
+      setCreateMenuOpen(false);
     } finally {
       setSavingPlaylist(false);
     }
@@ -98,7 +100,7 @@ export function LibrarySidebar({
 
   return (
     <aside
-      className={`flex shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-all duration-200 ${
+      className={`relative flex shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel transition-all duration-200 ${
         expanded ? 'w-72 xl:w-80' : 'w-18'
       }`}
     >
@@ -115,28 +117,17 @@ export function LibrarySidebar({
             </button>
 
             <div className="flex items-center gap-1.5">
-              {showingPlaylists ? (
-                <button
-                  type="button"
-                  onClick={() => setCreatingPlaylist((prev) => !prev)}
-                  className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal"
-                >
-                  <Plus className="size-3.5" />
-                  Nova
-                </button>
-              ) : (
-                <label className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal">
-                  <Plus className="size-3.5" />
-                  Local
-                  <input
-                    type="file"
-                    accept="audio/*"
-                    multiple
-                    onChange={handleFileChange}
-                    className="hidden"
-                  />
-                </label>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateMenuOpen((prev) => !prev);
+                  setCreatingPlaylist(false);
+                }}
+                className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-gunmetal"
+              >
+                <Plus className="size-3.5" />
+                Criar
+              </button>
 
               <IconButton
                 label="Recolher biblioteca"
@@ -147,6 +138,93 @@ export function LibrarySidebar({
               </IconButton>
             </div>
           </div>
+
+          {createMenuOpen && (
+            <div className="mx-3 mb-2.5 rounded-lg border border-line bg-surface p-1.5 shadow-xl">
+              {!creatingPlaylist ? (
+                <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreatingPlaylist(true)}
+                    className="flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-gunmetal"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-panel">
+                      <ListMusic className="size-4 text-white" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-white">
+                        Playlist
+                      </span>
+                      <span className="block truncate text-[11px] text-pale-slate">
+                        Crie uma playlist com músicas
+                      </span>
+                    </span>
+                  </button>
+
+                  <label className="flex w-full cursor-pointer items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-gunmetal">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-panel">
+                      <FileAudio className="size-4 text-white" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-white">
+                        Arquivos locais
+                      </span>
+                      <span className="block truncate text-[11px] text-pale-slate">
+                        Importar áudios do computador
+                      </span>
+                    </span>
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      multiple
+                      onChange={(e) => {
+                        handleFileChange(e);
+                        setCreateMenuOpen(false);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-2 p-1.5">
+                  <input
+                    type="text"
+                    required
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="Nome da playlist"
+                    className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
+                  />
+                  <input
+                    type="text"
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    placeholder="Descrição (opcional)"
+                    className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingPlaylist(false);
+                        setCreateMenuOpen(false);
+                      }}
+                      className="rounded px-2.5 py-1 text-xs text-pale-slate hover:text-white"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingPlaylist}
+                      className="rounded bg-white px-3 py-1 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
+                    >
+                      {savingPlaylist ? 'Salvando...' : 'Criar'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
 
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-4 pb-3">
             {SIDEBAR_FILTERS.map((filter) => {
@@ -168,45 +246,6 @@ export function LibrarySidebar({
               );
             })}
           </div>
-
-          {creatingPlaylist && (
-            <form
-              onSubmit={(e) => void handleCreateSubmit(e)}
-              className="mx-3 mb-2.5 space-y-2 rounded-lg border border-line bg-surface p-2.5"
-            >
-              <input
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Nome da playlist"
-                className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
-              />
-              <input
-                type="text"
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-                placeholder="Descrição (opcional)"
-                className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
-              />
-              <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setCreatingPlaylist(false)}
-                  className="rounded px-2.5 py-1 text-xs text-pale-slate hover:text-white"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingPlaylist}
-                  className="rounded bg-white px-3 py-1 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
-                >
-                  {savingPlaylist ? 'Salvando...' : 'Criar'}
-                </button>
-              </div>
-            </form>
-          )}
 
           <div className="flex items-center justify-between gap-2 px-4 pb-2">
             <IconButton

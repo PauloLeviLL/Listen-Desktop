@@ -464,6 +464,19 @@ export function App() {
     [currentUser, syncUserLibrary, activePlaylist],
   );
 
+  const handleQuickCreatePlaylistAndAdd = useCallback(
+    async (name: string, track: CatalogTrack) => {
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return;
+      }
+      const created = await createPlaylist(name);
+      await addTrackToPlaylist(created.id, track);
+      await syncUserLibrary();
+    },
+    [currentUser, syncUserLibrary],
+  );
+
   const handleRemoveTrackFromPlaylist = useCallback(
     async (track: CatalogTrack) => {
       if (!activePlaylist) return;
@@ -678,6 +691,7 @@ export function App() {
             searchResults={searchResults}
             likedTracks={likedTracks}
             queueTracks={queue}
+            playlists={playlists}
             currentTrackKey={currentKey}
             isPlaying={isPlaying}
             isLoading={isLoading}
@@ -686,6 +700,12 @@ export function App() {
             onSelectSection={setSection}
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
             onToggleLike={(track) => void handleToggleLike(track)}
+            onAddTrackToPlaylist={(playlistId, track) =>
+              void handleAddTrackToPlaylist(playlistId, track)
+            }
+            onQuickCreatePlaylistAndAdd={(name, track) =>
+              void handleQuickCreatePlaylistAndAdd(name, track)
+            }
           />
         )}
 
@@ -695,43 +715,16 @@ export function App() {
             track={currentTrack}
             isLiked={isCurrentLiked}
             upNext={upNext}
+            playlists={playlists}
             onClose={() => setPanel(null)}
             onToggleLike={(track) => void handleToggleLike(track)}
+            onAddTrackToPlaylist={(playlistId, track) =>
+              void handleAddTrackToPlaylist(playlistId, track)
+            }
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
           />
         )}
       </div>
-
-      {currentTrack && playlists.length > 0 && (
-        <div className="mx-2 mb-1.5 flex items-center justify-between rounded-lg border border-line bg-surface px-4 py-1.5 text-xs">
-          <span className="truncate text-pale-slate">
-            Faixa atual: <strong className="text-white">{currentTrack.title}</strong>
-          </span>
-          <div className="flex items-center gap-2">
-            <label className="text-pale-slate">Adicionar à playlist:</label>
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const targetId = e.target.value;
-                e.target.value = '';
-                if (targetId) {
-                  void handleAddTrackToPlaylist(targetId, currentTrack);
-                }
-              }}
-              className="h-7 rounded border border-line bg-panel px-2 text-xs text-white outline-none focus:border-white/30"
-            >
-              <option value="" disabled>
-                Selecionar...
-              </option>
-              {playlists.map((pl) => (
-                <option key={pl.id} value={pl.id}>
-                  {pl.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
 
       <PlayerBar
         track={currentTrack}
