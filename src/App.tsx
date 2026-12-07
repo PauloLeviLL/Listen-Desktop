@@ -46,7 +46,6 @@ export function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Carrega faixas em alta da Audius e curtidas salvas no PostgreSQL
   useEffect(() => {
     let active = true;
 
@@ -78,7 +77,33 @@ export function App() {
     };
   }, []);
 
-  // Atalho Ctrl+K para buscar
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+
+    let active = true;
+
+    const timeoutId = window.setTimeout(async () => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const results = await searchCatalogTracks(trimmed);
+        if (!active) return;
+        setSearchResults(results);
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Erro na busca');
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchQuery]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -90,7 +115,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Sincroniza volume e mute no <audio>
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -189,7 +213,6 @@ export function App() {
     void playTrackItem(queue[prevIndex]);
   }, [currentTrack, queue, playTrackItem]);
 
-  // Eventos do <audio>
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -219,7 +242,6 @@ export function App() {
     };
   }, [handleNext]);
 
-  // Integração com teclas de mídia do sistema
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
 
@@ -259,20 +281,10 @@ export function App() {
     setCurrentTime(seconds);
   }, []);
 
-  const handleSearchChange = useCallback(async (value: string) => {
+  const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
     if (!value.trim()) {
       setSearchResults([]);
-      return;
-    }
-    setIsLoading(true);
-    setError(null);
-    try {
-      const results = await searchCatalogTracks(value);
-      setSearchResults(results);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro na busca');
-    } finally {
       setIsLoading(false);
     }
   }, []);
@@ -362,14 +374,16 @@ export function App() {
       <TopBar
         searchQuery={searchQuery}
         searchInputRef={searchInputRef}
-        onSearchChange={(val) => void handleSearchChange(val)}
+        onSearchChange={handleSearchChange}
         onClearSearch={() => {
           setSearchQuery('');
           setSearchResults([]);
+          setIsLoading(false);
         }}
         onHomeClick={() => {
           setSearchQuery('');
           setSearchResults([]);
+          setIsLoading(false);
           setSection('Tudo');
         }}
       />
