@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
 import {
   LibrarySidebar,
@@ -8,11 +9,16 @@ import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import {
+  getCurrentUser,
   getLikedTracks,
+  getStoredToken,
   getTrackKey,
   getTrendingTracks,
   searchCatalogTracks,
+  setStoredToken,
   toggleLikeTrack,
+  type AuthResponse,
+  type AuthUser,
   type CatalogTrack,
   type RepeatMode,
 } from './services/listenApi.ts';
@@ -21,6 +27,9 @@ export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
+
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
@@ -46,6 +55,12 @@ export function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const syncLikesForUser = useCallback(async () => {
+    const likesData = await getLikedTracks();
+    setLikedTracks(likesData);
+    setLikedIds(new Set(likesData.map((item) => item.externalId)));
+  }, []);
+
   useEffect(() => {
     let active = true;
 
@@ -53,16 +68,27 @@ export function App() {
       setIsLoading(true);
       setError(null);
       try {
-        const [trendingData, likesData] = await Promise.all([
-          getTrendingTracks(),
-          getLikedTracks(),
-        ]);
+        const trendingData = await getTrendingTracks();
         if (!active) return;
 
         setTrendingTracks(trendingData);
         setQueue(trendingData);
-        setLikedTracks(likesData);
-        setLikedIds(new Set(likesData.map((item) => item.externalId)));
+
+        const token = getStoredToken();
+        if (token) {
+          try {
+            const profile = await getCurrentUser(token);
+            if (!active) return;
+            setCurrentUser(profile);
+            await syncLikesForUser();
+          } catch {
+            setStoredToken(null);
+            if (!active) return;
+            setCurrentUser(null);
+            setLikedTracks([]);
+            setLikedIds(new Set());
+          }
+        }
       } catch (err) {
         if (!active) return;
         setError(err instanceof Error ? err.message : 'Erro ao conectar na API');
@@ -75,7 +101,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncLikesForUser]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -289,9 +315,35 @@ export function App() {
     }
   }, []);
 
+  const handleAuthenticated = useCallback(
+    async (auth: AuthResponse) => {
+      setStoredToken(auth.accessToken);
+      setCurrentUser(auth.user);
+      try {
+        await syncLikesForUser();
+      } catch {
+        setLikedTracks([]);
+        setLikedIds(new Set());
+      }
+    },
+    [syncLikesForUser],
+  );
+
+  const handleLogout = useCallback(() => {
+    setStoredToken(null);
+    setCurrentUser(null);
+    setLikedTracks([]);
+    setLikedIds(new Set());
+  }, []);
+
   const handleToggleLike = useCallback(
     async (track: CatalogTrack) => {
       if (track.isLocal) return;
+
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return;
+      }
 
       const wasLiked = likedIds.has(track.externalId);
 
@@ -312,16 +364,12 @@ export function App() {
 
       try {
         await toggleLikeTrack(track);
-        const freshLikes = await getLikedTracks();
-        setLikedTracks(freshLikes);
-        setLikedIds(new Set(freshLikes.map((item) => item.externalId)));
+        await syncLikesForUser();
       } catch {
-        const freshLikes = await getLikedTracks().catch(() => []);
-        setLikedTracks(freshLikes);
-        setLikedIds(new Set(freshLikes.map((item) => item.externalId)));
+        await syncLikesForUser().catch(() => {});
       }
     },
-    [likedIds],
+    [currentUser, likedIds, syncLikesForUser],
   );
 
   const handleImportLocalFiles = useCallback(
@@ -371,22 +419,49 @@ export function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-canvas text-white">
       <audio ref={audioRef} preload="metadata" />
 
-      <TopBar
-        searchQuery={searchQuery}
-        searchInputRef={searchInputRef}
-        onSearchChange={handleSearchChange}
-        onClearSearch={() => {
-          setSearchQuery('');
-          setSearchResults([]);
-          setIsLoading(false);
-        }}
-        onHomeClick={() => {
-          setSearchQuery('');
-          setSearchResults([]);
-          setIsLoading(false);
-          setSection('Tudo');
-        }}
-      />
+      <div className="relative">
+        <TopBar
+          searchQuery={searchQuery}
+          searchInputRef={searchInputRef}
+          onSearchChange={handleSearchChange}
+          onClearSearch={() => {
+            setSearchQuery('');
+            setSearchResults([]);
+            setIsLoading(false);
+          }}
+          onHomeClick={() => {
+            setSearchQuery('');
+            setSearchResults([]);
+            setIsLoading(false);
+            setSection('Tudo');
+          }}
+        />
+
+        <div className="absolute right-4 top-1/2 z-20 flex -translate-y-1/2 items-center gap-2">
+          {currentUser ? (
+            <>
+              <span className="hidden rounded-full border border-white/10 bg-[#121215] px-3 py-1 text-xs text-zinc-200 sm:inline-block">
+                {currentUser.name}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-full border border-white/15 bg-[#121215] px-3 py-1 text-xs font-medium text-zinc-300 transition hover:border-white/30 hover:text-white"
+              >
+                Sair
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="rounded-full border border-white/15 bg-[#121215] px-3.5 py-1 text-xs font-semibold text-white transition hover:border-white/35 hover:bg-white/10"
+            >
+              Entrar
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <LibrarySidebar
@@ -464,6 +539,12 @@ export function App() {
           setMuted(false);
           setVolume(val);
         }}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(auth) => void handleAuthenticated(auth)}
       />
     </div>
   );

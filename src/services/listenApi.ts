@@ -10,9 +10,41 @@ export interface CatalogTrack {
   isLocal?: boolean;
 }
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  hasGoogleLinked: boolean;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  expiresAtUtc: string;
+  user: AuthUser;
+}
+
 export type RepeatMode = 'off' | 'all' | 'one';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5000';
+const AUTH_TOKEN_KEY = 'listen_auth_token';
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(AUTH_TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
+}
+
+function buildAuthHeaders(token?: string | null): Record<string, string> {
+  const activeToken = token ?? getStoredToken();
+  return activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
+}
 
 export function getTrackKey(track: Pick<CatalogTrack, 'provider' | 'externalId'>): string {
   return `${track.provider}:${track.externalId}`;
@@ -26,6 +58,59 @@ export function formatTime(totalSeconds: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+export async function registerUser(
+  name: string,
+  email: string,
+  password: string,
+): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, email, password }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.message ?? 'Falha ao criar conta');
+  }
+  return data;
+}
+
+export async function loginUser(email: string, password: string): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.message ?? 'E-mail ou senha inválidos');
+  }
+  return data;
+}
+
+export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.message ?? 'Falha ao autenticar com Google');
+  }
+  return data;
+}
+
+export async function getCurrentUser(token?: string | null): Promise<AuthUser> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    headers: buildAuthHeaders(token),
+  });
+  if (!res.ok) {
+    throw new Error('Sessão inválida ou expirada');
+  }
+  return res.json();
+}
+
 export async function getTrendingTracks(): Promise<CatalogTrack[]> {
   const res = await fetch(`${API_BASE_URL}/api/catalog/trending`);
   if (!res.ok) throw new Error('Falha ao carregar faixas em alta');
@@ -37,12 +122,16 @@ export async function searchCatalogTracks(query: string): Promise<CatalogTrack[]
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query.trim())}`,
   );
-  if (!res.ok) throw new Error('Falha ao buscar músicas na Audius');
+  if (!res.ok) throw new Error('Falha ao buscar músicas');
   return res.json();
 }
 
 export async function getLikedTracks(): Promise<CatalogTrack[]> {
-  const res = await fetch(`${API_BASE_URL}/api/library/likes`);
+  const token = getStoredToken();
+  if (!token) return [];
+  const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
+    headers: buildAuthHeaders(token),
+  });
   if (!res.ok) throw new Error('Falha ao carregar curtidas');
   return res.json();
 }
@@ -52,7 +141,10 @@ export async function toggleLikeTrack(
 ): Promise<{ externalId: string; isLiked: boolean }> {
   const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeaders(),
+    },
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao atualizar curtida no banco');
