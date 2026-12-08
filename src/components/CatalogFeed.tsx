@@ -5,7 +5,6 @@ import {
   ListPlus,
   Play,
   Plus,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
@@ -15,6 +14,7 @@ import {
   type CatalogTrack,
   type PlaylistSummary,
   type RecommendationShelf,
+  type RecommendedAlbum,
 } from '../services/listenApi.ts';
 
 export type SectionTab = 'Tudo' | 'Recomendado' | 'Em Alta' | 'Curtidas' | 'Histórico';
@@ -24,6 +24,7 @@ export interface CatalogFeedProps {
   searchQuery: string;
   trendingTracks: CatalogTrack[];
   recommendationShelves: RecommendationShelf[];
+  recommendedAlbums: RecommendedAlbum[];
   searchResults: CatalogTrack[];
   likedTracks: CatalogTrack[];
   historyTracks: CatalogTrack[];
@@ -58,6 +59,7 @@ export function CatalogFeed({
   searchQuery,
   trendingTracks,
   recommendationShelves,
+  recommendedAlbums,
   searchResults,
   likedTracks,
   historyTracks,
@@ -93,6 +95,10 @@ export function CatalogFeed({
     const isCurrent = currentTrackKey === key;
     const isLiked = likedIds.has(track.externalId);
     const menuOpen = openMenuKey === key;
+    const albumLabel =
+      track.album && track.album !== 'YouTube' && track.album !== track.title
+        ? ` · ${track.album}`
+        : '';
 
     return (
       <div
@@ -112,20 +118,23 @@ export function CatalogFeed({
           <AlbumArt
             artworkUrl={track.artworkUrl}
             alt={track.title}
-            className="size-10 rounded"
+            className="size-11 rounded-md"
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-white">
               {track.title}
             </span>
-            <span
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectArtist(track.artist);
-              }}
-              className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
-            >
-              {track.artist}
+            <span className="block truncate text-xs text-pale-slate">
+              <span
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectArtist(track.artist);
+                }}
+                className="hover:text-white hover:underline"
+              >
+                {track.artist}
+              </span>
+              {albumLabel}
             </span>
           </span>
         </button>
@@ -238,17 +247,11 @@ export function CatalogFeed({
     );
   };
 
-  const renderShelf = (shelf: RecommendationShelf) => (
-    <section
-      key={shelf.id}
-      className="rounded-xl border border-line bg-surface/40 p-4"
-    >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+  const renderMixShelf = (shelf: RecommendationShelf) => (
+    <section key={shelf.id} className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="size-4 text-pale-slate" />
-            <h2 className="text-base font-semibold text-white">{shelf.title}</h2>
-          </div>
+          <h2 className="text-xl font-bold tracking-tight text-white">{shelf.title}</h2>
           <p className="text-xs text-pale-slate">{shelf.subtitle}</p>
         </div>
 
@@ -257,7 +260,7 @@ export function CatalogFeed({
             <button
               type="button"
               onClick={() => onQueueShelf(shelf.tracks)}
-              className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+              className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-pale-slate transition-colors hover:text-white"
             >
               <ListPlus className="size-3.5" />
               Na fila
@@ -276,34 +279,37 @@ export function CatalogFeed({
 
       {shelf.tracks.length === 0 ? (
         <p className="py-4 text-xs text-pale-slate">
-          Ouça, curta ou adicione faixas a playlists para refinar este mix.
+          Ouça, curta ou adicione faixas a playlists para gerar este mix.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {shelf.tracks.slice(0, 6).map((track) => {
+        <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 md:grid-cols-2 xl:grid-cols-3">
+          {shelf.tracks.slice(0, 12).map((track) => {
             const key = getTrackKey(track);
             const isCurrent = currentTrackKey === key;
+            const subtitle =
+              track.album && track.album !== 'YouTube' && track.album !== track.title
+                ? `${track.artist} · ${track.album}`
+                : track.artist;
+
             return (
               <div
                 key={key}
-                className={`flex items-center justify-between gap-2 rounded-lg border p-2 transition-colors ${
-                  isCurrent
-                    ? 'border-white/30 bg-surface'
-                    : 'border-line/70 bg-panel/80 hover:bg-surface'
+                className={`group flex items-center justify-between gap-2.5 rounded-lg p-1.5 transition-colors ${
+                  isCurrent ? 'bg-surface' : 'hover:bg-surface/70'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onPlayTrack(track, shelf.tracks)}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   <AlbumArt
                     artworkUrl={track.artworkUrl}
                     alt={track.title}
-                    className="size-11 rounded"
+                    className="size-12 rounded-md"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold text-white">
+                    <span className="block truncate text-sm font-semibold text-white">
                       {track.title}
                     </span>
                     <span
@@ -311,19 +317,20 @@ export function CatalogFeed({
                         e.stopPropagation();
                         onSelectArtist(track.artist);
                       }}
-                      className="block truncate text-[11px] text-pale-slate hover:text-white hover:underline"
+                      className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
                     >
-                      {track.artist}
+                      {subtitle}
                     </span>
                   </span>
                 </button>
+
                 <button
                   type="button"
                   title="Adicionar à fila"
                   onClick={() => onQueueTrack(track, false)}
-                  className="rounded-md p-1.5 text-pale-slate hover:bg-gunmetal hover:text-white"
+                  className="rounded-md p-1.5 text-pale-slate opacity-80 transition-opacity hover:bg-gunmetal hover:text-white group-hover:opacity-100"
                 >
-                  <ListPlus className="size-3.5" />
+                  <ListPlus className="size-4" />
                 </button>
               </div>
             );
@@ -332,6 +339,62 @@ export function CatalogFeed({
       )}
     </section>
   );
+
+  const renderAlbumsSection = () => {
+    if (recommendedAlbums.length === 0) return null;
+
+    return (
+      <section className="space-y-3">
+        <h2 className="text-xl font-bold tracking-tight text-white">
+          Álbuns para você
+        </h2>
+
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+          {recommendedAlbums.map((album) => (
+            <div key={album.id} className="group space-y-2">
+              <button
+                type="button"
+                onClick={() =>
+                  album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
+                }
+                className="relative block aspect-square w-full overflow-hidden rounded-lg border border-line/70 bg-surface text-left"
+              >
+                <AlbumArt
+                  artworkUrl={album.artworkUrl}
+                  alt={album.title}
+                  className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
+                />
+                <span className="absolute bottom-2.5 right-2.5 flex size-9 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg backdrop-blur-sm transition-opacity group-hover:opacity-100">
+                  <Play className="size-4 fill-white" />
+                </span>
+              </button>
+
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
+                  }
+                  className="block w-full truncate text-left text-sm font-semibold text-white hover:underline"
+                >
+                  {album.title}
+                </button>
+                <p className="truncate text-xs text-pale-slate">
+                  Álbum ·{' '}
+                  <span
+                    onClick={() => onSelectArtist(album.artist)}
+                    className="cursor-pointer hover:text-white hover:underline"
+                  >
+                    {album.artist}
+                  </span>
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  };
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-5">
@@ -394,14 +457,9 @@ export function CatalogFeed({
           )}
         </section>
       ) : section === 'Recomendado' ? (
-        <div className="space-y-4">
-          {recommendationShelves.length === 0 ? (
-            <p className="py-10 text-center text-xs text-pale-slate">
-              Entre na sua conta e ouça algumas músicas para gerar o Mix Diário e a Descoberta da Semana.
-            </p>
-          ) : (
-            recommendationShelves.map(renderShelf)
-          )}
+        <div className="space-y-7">
+          {recommendationShelves.map(renderMixShelf)}
+          {renderAlbumsSection()}
         </div>
       ) : section === 'Em Alta' ? (
         <section className="space-y-1">
@@ -440,15 +498,13 @@ export function CatalogFeed({
           )}
         </section>
       ) : (
-        <div className="space-y-6">
-          {recommendationShelves.length > 0 && (
-            <div className="space-y-4">
-              {recommendationShelves.slice(0, 2).map(renderShelf)}
-            </div>
-          )}
+        <div className="space-y-7">
+          {recommendationShelves.slice(0, 1).map(renderMixShelf)}
+          {renderAlbumsSection()}
+          {recommendationShelves.slice(1).map(renderMixShelf)}
 
           <section className="space-y-1">
-            <h2 className="mb-3 text-base font-semibold text-white">Em Alta</h2>
+            <h2 className="mb-3 text-lg font-bold tracking-tight text-white">Em Alta</h2>
             {trendingTracks.map((track, idx) =>
               renderTrackRow(track, idx, trendingTracks.length > 0 ? trendingTracks : queueTracks),
             )}

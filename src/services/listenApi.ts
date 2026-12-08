@@ -69,6 +69,20 @@ export interface ListeningEventPayload {
   skippedEarly: boolean;
 }
 
+export interface RecommendedAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  trackCount: number;
+  tracks: CatalogTrack[];
+}
+
+export interface RecommendationsResponse {
+  shelves: RecommendationShelf[];
+  albums: RecommendedAlbum[];
+}
+
 const TOKEN_STORAGE_KEY = 'listen_auth_token';
 
 const envApiUrl =
@@ -380,7 +394,11 @@ export async function getRecommendations(): Promise<RecommendationsResponse> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao carregar recomendações');
-  return res.json();
+  const data = await res.json();
+  return {
+    shelves: Array.isArray(data.shelves) ? data.shelves : [],
+    albums: Array.isArray(data.albums) ? data.albums : [],
+  };
 }
 
 export async function getPlaybackSession(): Promise<PlaybackSessionState> {

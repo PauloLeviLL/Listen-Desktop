@@ -51,6 +51,7 @@ import {
   type PlaylistDetail,
   type PlaylistSummary,
   type RecommendationShelf,
+  type RecommendedAlbum,
   type RepeatMode,
 } from './services/listenApi.ts';
 
@@ -65,6 +66,7 @@ export function App() {
 
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
+  const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
   const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
@@ -111,7 +113,7 @@ export function App() {
       getLikedTracks(),
       getPlaylists(),
       getPlaybackHistory(),
-      getRecommendations().catch(() => ({ shelves: [] })),
+      getRecommendations().catch(() => ({ shelves: [], albums: [] })),
       getPlaybackSession().catch(() => null),
     ]);
 
@@ -120,6 +122,7 @@ export function App() {
     setPlaylists(playlistsData);
     setHistoryTracks(historyData);
     setRecommendationShelves(recsData.shelves);
+    setRecommendedAlbums(recsData.albums);
 
     if (sessionData) {
       if (sessionData.queue.length > 0) {
@@ -171,6 +174,7 @@ export function App() {
             setPlaylists([]);
             setHistoryTracks([]);
             setRecommendationShelves([]);
+            setRecommendedAlbums([]);
             setActivePlaylist(null);
           }
         }
@@ -223,7 +227,6 @@ export function App() {
     audio.volume = Math.min(1, Math.max(0, volume / 100));
   }, [volume, muted]);
 
-  // Persiste sessão de reprodução periodicamente quando há usuário autenticado
   useEffect(() => {
     if (!currentUser || !getStoredToken()) return;
 
@@ -266,7 +269,10 @@ export function App() {
         })
           .then(() => {
             if (reachedCompletion || key) {
-              return getRecommendations().then((r) => setRecommendationShelves(r.shelves));
+              return getRecommendations().then((r) => {
+                setRecommendationShelves(r.shelves);
+                setRecommendedAlbums(r.albums);
+              });
             }
           })
           .catch(() => {});
@@ -579,6 +585,7 @@ export function App() {
         setPlaylists([]);
         setHistoryTracks([]);
         setRecommendationShelves([]);
+        setRecommendedAlbums([]);
       }
     },
     [syncUserLibrary],
@@ -592,6 +599,7 @@ export function App() {
     setPlaylists([]);
     setHistoryTracks([]);
     setRecommendationShelves([]);
+    setRecommendedAlbums([]);
     setActivePlaylist(null);
     setEditingPlaylist(false);
   }, []);
@@ -625,7 +633,10 @@ export function App() {
       try {
         await toggleLikeTrack(track);
         const recs = await getRecommendations().catch(() => null);
-        if (recs) setRecommendationShelves(recs.shelves);
+        if (recs) {
+          setRecommendationShelves(recs.shelves);
+          setRecommendedAlbums(recs.albums);
+        }
         notify(wasLiked ? 'Removida das curtidas' : 'Adicionada às curtidas');
       } catch {
         await syncUserLibrary().catch(() => {});
@@ -1089,6 +1100,7 @@ export function App() {
             searchQuery={searchQuery}
             trendingTracks={trendingTracks}
             recommendationShelves={recommendationShelves}
+            recommendedAlbums={recommendedAlbums}
             searchResults={searchResults}
             likedTracks={likedTracks}
             historyTracks={historyTracks}
