@@ -86,6 +86,53 @@ export function CatalogFeed({
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
 
+  const dailyMixShelf =
+    recommendationShelves.find((s) => s.id === 'daily-mix') ??
+    recommendationShelves[0] ??
+    null;
+
+  const discoveryShelf =
+    recommendationShelves.find((s) => s.id === 'discovery-weekly') ??
+    (recommendationShelves.length > 1 ? recommendationShelves[1] : null);
+
+  const fallbackAlbums: RecommendedAlbum[] = (() => {
+    const sourceTracks = [
+      ...(dailyMixShelf?.tracks ?? []),
+      ...(discoveryShelf?.tracks ?? []),
+      ...trendingTracks,
+    ];
+    const seen = new Set<string>();
+    const items: RecommendedAlbum[] = [];
+
+    for (const track of sourceTracks) {
+      if (items.length >= 6) break;
+      const artistKey = track.artist.trim().toLowerCase();
+      if (!artistKey || seen.has(artistKey)) continue;
+      seen.add(artistKey);
+
+      const albumTitle =
+        track.album && track.album !== 'YouTube' ? track.album : track.title;
+
+      const artistTracks = sourceTracks.filter(
+        (t) => t.artist.trim().toLowerCase() === artistKey,
+      );
+
+      items.push({
+        id: `fallback-${track.externalId}`,
+        title: albumTitle,
+        artist: track.artist,
+        artworkUrl: track.artworkUrl,
+        trackCount: artistTracks.length || 1,
+        tracks: artistTracks.length > 0 ? artistTracks : [track],
+      });
+    }
+
+    return items;
+  })();
+
+  const albumsToDisplay =
+    recommendedAlbums.length > 0 ? recommendedAlbums : fallbackAlbums;
+
   const renderTrackRow = (
     track: CatalogTrack,
     index: number,
@@ -248,10 +295,10 @@ export function CatalogFeed({
   };
 
   const renderMixShelf = (shelf: RecommendationShelf) => (
-    <section key={shelf.id} className="space-y-3">
+    <section key={shelf.id} className="space-y-3.5">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-white">{shelf.title}</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-white">{shelf.title}</h2>
           <p className="text-xs text-pale-slate">{shelf.subtitle}</p>
         </div>
 
@@ -282,7 +329,7 @@ export function CatalogFeed({
           Ouça, curta ou adicione faixas a playlists para gerar este mix.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-2 md:grid-cols-2 xl:grid-cols-3">
           {shelf.tracks.slice(0, 12).map((track) => {
             const key = getTrackKey(track);
             const isCurrent = currentTrackKey === key;
@@ -294,7 +341,7 @@ export function CatalogFeed({
             return (
               <div
                 key={key}
-                className={`group flex items-center justify-between gap-2.5 rounded-lg p-1.5 transition-colors ${
+                className={`group flex items-center justify-between gap-3 rounded-lg p-1.5 transition-colors ${
                   isCurrent ? 'bg-surface' : 'hover:bg-surface/70'
                 }`}
               >
@@ -341,41 +388,43 @@ export function CatalogFeed({
   );
 
   const renderAlbumsSection = () => {
-    if (recommendedAlbums.length === 0) return null;
+    if (albumsToDisplay.length === 0) return null;
 
     return (
-      <section className="space-y-3">
-        <h2 className="text-xl font-bold tracking-tight text-white">
-          Álbuns para você
-        </h2>
+      <section className="space-y-4">
+        <div className="flex items-end justify-between gap-2">
+          <h2 className="text-2xl font-bold tracking-tight text-white">
+            Álbuns para você
+          </h2>
+        </div>
 
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {recommendedAlbums.map((album) => (
-            <div key={album.id} className="group space-y-2">
+        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          {albumsToDisplay.slice(0, 6).map((album) => (
+            <div key={album.id} className="group space-y-2.5">
               <button
                 type="button"
                 onClick={() =>
                   album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
                 }
-                className="relative block aspect-square w-full overflow-hidden rounded-lg border border-line/70 bg-surface text-left"
+                className="relative block aspect-square w-full overflow-hidden rounded-md bg-surface text-left shadow-md"
               >
                 <AlbumArt
                   artworkUrl={album.artworkUrl}
                   alt={album.title}
                   className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
                 />
-                <span className="absolute bottom-2.5 right-2.5 flex size-9 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-lg backdrop-blur-sm transition-opacity group-hover:opacity-100">
+                <span className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity group-hover:opacity-100">
                   <Play className="size-4 fill-white" />
                 </span>
               </button>
 
-              <div className="min-w-0">
+              <div className="min-w-0 space-y-0.5">
                 <button
                   type="button"
                   onClick={() =>
                     album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
                   }
-                  className="block w-full truncate text-left text-sm font-semibold text-white hover:underline"
+                  className="block w-full truncate text-left text-[15px] font-semibold leading-snug text-white hover:underline"
                 >
                   {album.title}
                 </button>
@@ -397,8 +446,8 @@ export function CatalogFeed({
   };
 
   return (
-    <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-5">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+    <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {SECTION_TABS.map((tab) => {
             const active = !isSearching && section === tab;
@@ -457,9 +506,10 @@ export function CatalogFeed({
           )}
         </section>
       ) : section === 'Recomendado' ? (
-        <div className="space-y-7">
-          {recommendationShelves.map(renderMixShelf)}
+        <div className="space-y-8">
+          {dailyMixShelf && renderMixShelf(dailyMixShelf)}
           {renderAlbumsSection()}
+          {discoveryShelf && renderMixShelf(discoveryShelf)}
         </div>
       ) : section === 'Em Alta' ? (
         <section className="space-y-1">
@@ -498,13 +548,13 @@ export function CatalogFeed({
           )}
         </section>
       ) : (
-        <div className="space-y-7">
-          {recommendationShelves.slice(0, 1).map(renderMixShelf)}
+        <div className="space-y-8">
+          {dailyMixShelf && renderMixShelf(dailyMixShelf)}
           {renderAlbumsSection()}
-          {recommendationShelves.slice(1).map(renderMixShelf)}
+          {discoveryShelf && renderMixShelf(discoveryShelf)}
 
           <section className="space-y-1">
-            <h2 className="mb-3 text-lg font-bold tracking-tight text-white">Em Alta</h2>
+            <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Em Alta</h2>
             {trendingTracks.map((track, idx) =>
               renderTrackRow(track, idx, trendingTracks.length > 0 ? trendingTracks : queueTracks),
             )}
