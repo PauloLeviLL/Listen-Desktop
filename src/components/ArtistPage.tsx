@@ -116,7 +116,7 @@ export function ArtistPage({
         </div>
       </div>
 
-      <div className="space-y-8 p-6">
+      <div className="space-y-10 p-6">
         {profile.topTracks.length > 0 && (
           <section className="space-y-2">
             <h2 className="text-xl font-bold tracking-tight text-white">Só as tops</h2>
@@ -189,10 +189,10 @@ export function ArtistPage({
         {profile.albums.length > 0 && (
           <section className="space-y-4">
             <h2 className="text-xl font-bold tracking-tight text-white">Álbuns</h2>
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {profile.albums.map((album) => (
-                <div key={album.id} className="group space-y-2.5">
-                  <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
+                <div key={album.id} className="group space-y-3">
+                  <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
                     <button
                       type="button"
                       onClick={() => onOpenAlbum(album)}
@@ -211,7 +211,7 @@ export function ArtistPage({
                         e.stopPropagation();
                         onPlayAlbum(album);
                       }}
-                      className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
+                      className="absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full bg-black/85 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
                     >
                       <Play className="size-4 fill-white" />
                     </button>
@@ -220,7 +220,7 @@ export function ArtistPage({
                     <button
                       type="button"
                       onClick={() => onOpenAlbum(album)}
-                      className="block w-full truncate text-left text-sm font-semibold text-white hover:underline"
+                      className="block w-full truncate text-left text-base font-semibold text-white hover:underline"
                     >
                       {album.title}
                     </button>
@@ -237,15 +237,15 @@ export function ArtistPage({
         {profile.singles.length > 0 && (
           <section className="space-y-4">
             <h2 className="text-xl font-bold tracking-tight text-white">Singles e EPs</h2>
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {profile.singles.map((track) => (
                 <button
                   key={getTrackKey(track)}
                   type="button"
                   onClick={() => onPlayTrack(track, profile.singles)}
-                  className="group space-y-2.5 text-left"
+                  className="group space-y-3 text-left"
                 >
-                  <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
+                  <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
                     <AlbumArt
                       artworkUrl={track.artworkUrl}
                       alt={track.title}
@@ -253,7 +253,7 @@ export function ArtistPage({
                     />
                   </div>
                   <div className="min-w-0 space-y-0.5">
-                    <p className="truncate text-sm font-semibold text-white group-hover:underline">
+                    <p className="truncate text-base font-semibold text-white group-hover:underline">
                       {track.title}
                     </p>
                     <p className="truncate text-xs text-pale-slate">Single</p>
@@ -267,15 +267,15 @@ export function ArtistPage({
         {profile.libraryTracks.length > 0 && (
           <section className="space-y-4">
             <h2 className="text-xl font-bold tracking-tight text-white">Da sua biblioteca</h2>
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {profile.libraryTracks.map((track) => (
                 <button
                   key={getTrackKey(track)}
                   type="button"
                   onClick={() => onPlayTrack(track, profile.libraryTracks)}
-                  className="group space-y-2.5 text-left"
+                  className="group space-y-3 text-left"
                 >
-                  <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
+                  <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
                     <AlbumArt
                       artworkUrl={track.artworkUrl}
                       alt={track.title}
@@ -283,7 +283,7 @@ export function ArtistPage({
                     />
                   </div>
                   <div className="min-w-0 space-y-0.5">
-                    <p className="truncate text-sm font-semibold text-white group-hover:underline">
+                    <p className="truncate text-base font-semibold text-white group-hover:underline">
                       {track.title}
                     </p>
                     <p className="truncate text-xs text-pale-slate">Música · {track.artist}</p>
@@ -299,7 +299,7 @@ export function ArtistPage({
             <h2 className="text-xl font-bold tracking-tight text-white">
               Os fãs também podem curtir...
             </h2>
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+            <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
               {profile.relatedArtists.map((artist) => (
                 <button
                   key={artist.id}
