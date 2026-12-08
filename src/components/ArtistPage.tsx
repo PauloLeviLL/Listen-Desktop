@@ -47,15 +47,19 @@ export function ArtistPage({
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel">
-      <div className="relative overflow-hidden border-b border-line">
+      <div className="relative overflow-hidden border-b border-line bg-surface">
         {heroImage && (
           <img
             src={heroImage}
             alt={profile.name}
-            className="absolute inset-0 size-full object-cover object-center opacity-35"
+            loading="eager"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+            className="absolute inset-0 size-full object-cover object-center opacity-45"
           />
         )}
-        <div className="absolute inset-0 bg-linear-to-t from-panel via-panel/75 to-black/40" />
+        <div className="absolute inset-0 bg-linear-to-t from-panel via-panel/65 to-black/30" />
 
         <div className="relative flex flex-col justify-between gap-6 p-6 pt-8 sm:pt-14">
           <div className="flex items-start justify-between gap-4">
