@@ -83,7 +83,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           setError(null);
           try {
             const auth = await loginWithGoogle(response.credential);
-            setStoredToken(auth.accessToken, rememberMe);
+            setStoredToken(auth.accessToken ?? null, rememberMe);
             onAuthenticated(auth);
             onClose();
           } catch (err) {
@@ -137,7 +137,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           ? await loginUser(email, password)
           : await registerUser(name, email, password);
 
-      setStoredToken(auth.accessToken, rememberMe);
+      setStoredToken(auth.accessToken ?? null, rememberMe);
       onAuthenticated(auth);
       setName('');
       setEmail('');
