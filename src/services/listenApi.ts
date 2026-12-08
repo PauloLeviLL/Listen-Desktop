@@ -139,10 +139,14 @@ export async function getTrendingTracks(): Promise<CatalogTrack[]> {
   return res.json();
 }
 
-export async function searchCatalogTracks(query: string): Promise<CatalogTrack[]> {
+export async function searchCatalogTracks(
+  query: string,
+  signal?: AbortSignal,
+): Promise<CatalogTrack[]> {
   if (!query.trim()) return [];
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query.trim())}`,
+    { signal },
   );
   if (!res.ok) throw new Error('Falha ao buscar músicas');
   return res.json();

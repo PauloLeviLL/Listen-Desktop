@@ -134,25 +134,25 @@ export function App() {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
 
-    let active = true;
+    const controller = new AbortController();
 
     const timeoutId = window.setTimeout(async () => {
       setIsLoading(true);
       setError(null);
       try {
-        const results = await searchCatalogTracks(trimmed);
-        if (!active) return;
+        const results = await searchCatalogTracks(trimmed, controller.signal);
+        if (controller.signal.aborted) return;
         setSearchResults(results);
       } catch (err) {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Erro na busca');
       } finally {
-        if (active) setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
-    }, 350);
+    }, 120);
 
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timeoutId);
     };
   }, [searchQuery]);
