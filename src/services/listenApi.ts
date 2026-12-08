@@ -173,6 +173,39 @@ export async function toggleLikeTrack(
   return res.json();
 }
 
+export async function getPlaybackHistory(): Promise<CatalogTrack[]> {
+  const token = getStoredToken();
+  if (!token) return [];
+  const res = await fetch(`${API_BASE_URL}/api/library/history`, {
+    headers: buildAuthHeaders(token),
+  });
+  if (!res.ok) throw new Error('Falha ao carregar histórico');
+  return res.json();
+}
+
+export async function recordPlaybackHistory(track: CatalogTrack): Promise<void> {
+  const token = getStoredToken();
+  if (!token || track.isLocal) return;
+  await fetch(`${API_BASE_URL}/api/library/history`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...buildAuthHeaders(token),
+    },
+    body: JSON.stringify(track),
+  });
+}
+
+export async function clearPlaybackHistory(): Promise<void> {
+  const token = getStoredToken();
+  if (!token) return;
+  const res = await fetch(`${API_BASE_URL}/api/library/history`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(token),
+  });
+  if (!res.ok) throw new Error('Falha ao limpar histórico');
+}
+
 export async function getPlaylists(): Promise<PlaylistSummary[]> {
   const token = getStoredToken();
   if (!token) return [];

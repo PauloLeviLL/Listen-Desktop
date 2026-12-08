@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Heart, ListMusic, Pause, Play, Plus, Search } from 'lucide-react';
+import { Heart, ListMusic, Pause, Play, Plus, Search, Trash2 } from 'lucide-react';
 import { AlbumArt, type CoverKey } from '../covers.tsx';
 import {
   formatTime,
@@ -8,9 +8,9 @@ import {
   type PlaylistSummary,
 } from '../services/listenApi.ts';
 
-export type SectionTab = 'Tudo' | 'Músicas' | 'Fila' | 'Curtidas';
+export type SectionTab = 'Tudo' | 'Músicas' | 'Fila' | 'Curtidas' | 'Histórico';
 
-const SECTION_TABS: SectionTab[] = ['Tudo', 'Músicas', 'Fila', 'Curtidas'];
+const SECTION_TABS: SectionTab[] = ['Tudo', 'Músicas', 'Fila', 'Curtidas', 'Histórico'];
 const CARD_GRID =
   'mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5';
 const FALLBACK_KEYS: readonly CoverKey[] = [
@@ -278,6 +278,7 @@ interface CatalogFeedProps {
   trendingTracks: readonly CatalogTrack[];
   searchResults: readonly CatalogTrack[];
   likedTracks: readonly CatalogTrack[];
+  historyTracks: readonly CatalogTrack[];
   queueTracks: readonly CatalogTrack[];
   playlists: readonly PlaylistSummary[];
   currentTrackKey: string | null;
@@ -288,6 +289,7 @@ interface CatalogFeedProps {
   onSelectSection: (tab: SectionTab) => void;
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
   onToggleLike: (track: CatalogTrack) => void;
+  onClearHistory: () => void;
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
   onQuickCreatePlaylistAndAdd: (name: string, track: CatalogTrack) => void;
 }
@@ -298,6 +300,7 @@ export function CatalogFeed({
   trendingTracks,
   searchResults,
   likedTracks,
+  historyTracks,
   queueTracks,
   playlists,
   currentTrackKey,
@@ -308,6 +311,7 @@ export function CatalogFeed({
   onSelectSection,
   onPlayTrack,
   onToggleLike,
+  onClearHistory,
   onAddTrackToPlaylist,
   onQuickCreatePlaylistAndAdd,
 }: CatalogFeedProps) {
@@ -327,7 +331,7 @@ export function CatalogFeed({
   } else if (isLoading && trendingTracks.length === 0) {
     content = (
       <div className="rounded-lg border border-line bg-panel py-14 text-center text-xs text-pale-slate">
-        Carregando catálogo da Audius...
+        Carregando catálogo...
       </div>
     );
   } else if (trimmedQuery && section === 'Tudo') {
@@ -343,7 +347,7 @@ export function CatalogFeed({
         </div>
         {searchResults.length === 0 ? (
           <div className="rounded-lg border border-dashed border-line py-14 text-center text-sm text-pale-slate">
-            Nenhuma faixa encontrada na Audius.
+            Nenhuma faixa encontrada.
           </div>
         ) : (
           <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-panel">
@@ -371,18 +375,54 @@ export function CatalogFeed({
       </section>
     );
   } else if (section === 'Tudo') {
+    const recentSpotlight = historyTracks.slice(0, 5);
     const spotlight = trendingTracks.slice(0, 5);
     const moreTrending = trendingTracks.slice(5, 15);
 
     content = (
       <div className="space-y-7">
+        {recentSpotlight.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="block text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
+                  {greeting}
+                </span>
+                <h1 className="text-xl font-semibold tracking-tight text-white">
+                  Tocados recentemente
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectSection('Histórico')}
+                className="text-xs font-medium text-pale-slate transition-colors hover:text-white"
+              >
+                Ver tudo
+              </button>
+            </div>
+            <div className={CARD_GRID}>
+              {recentSpotlight.map((track, idx) => (
+                <MediaCard
+                  key={getTrackKey(track)}
+                  track={track}
+                  coverKey={FALLBACK_KEYS[idx % FALLBACK_KEYS.length]}
+                  active={isActive(track)}
+                  onPlay={() => onPlayTrack(track, historyTracks)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="space-y-2">
-          <span className="block text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
-            {greeting}
-          </span>
-          <h1 className="text-xl font-semibold tracking-tight text-white">
+          {recentSpotlight.length === 0 && (
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
+              {greeting}
+            </span>
+          )}
+          <h2 className="text-xl font-semibold tracking-tight text-white">
             Em alta na Audius
-          </h1>
+          </h2>
           <div className={CARD_GRID}>
             {spotlight.map((track, idx) => (
               <MediaCard
@@ -423,18 +463,35 @@ export function CatalogFeed({
         ? queueTracks
         : section === 'Curtidas'
           ? likedTracks
-          : trendingTracks;
+          : section === 'Histórico'
+            ? historyTracks
+            : trendingTracks;
 
     const heading =
       section === 'Fila'
         ? `Fila (${activeList.length})`
         : section === 'Curtidas'
           ? `Curtidas (${activeList.length})`
-          : `Todas em alta (${activeList.length})`;
+          : section === 'Histórico'
+            ? `Histórico (${activeList.length})`
+            : `Todas em alta (${activeList.length})`;
 
     content = (
       <section className="space-y-3">
-        <h2 className="text-lg font-semibold tracking-tight text-white">{heading}</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold tracking-tight text-white">{heading}</h2>
+          {section === 'Histórico' && historyTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearHistory}
+              className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-pale-slate transition-colors hover:border-red-500/40 hover:text-red-200"
+            >
+              <Trash2 className="size-3.5" />
+              Limpar histórico
+            </button>
+          )}
+        </div>
+
         {activeList.length === 0 ? (
           <div className="rounded-lg border border-dashed border-line py-14 text-center text-sm text-pale-slate">
             Nenhuma faixa por aqui ainda.

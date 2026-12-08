@@ -12,16 +12,19 @@ import { TopBar } from './components/TopBar.tsx';
 import { AlbumArt } from './covers.tsx';
 import {
   addTrackToPlaylist,
+  clearPlaybackHistory,
   createPlaylist,
   deletePlaylist,
   formatTime,
   getCurrentUser,
   getLikedTracks,
+  getPlaybackHistory,
   getPlaylistDetail,
   getPlaylists,
   getStoredToken,
   getTrackKey,
   getTrendingTracks,
+  recordPlaybackHistory,
   removeTrackFromPlaylist,
   searchCatalogTracks,
   setStoredToken,
@@ -45,6 +48,7 @@ export function App() {
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
+  const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
 
@@ -70,13 +74,15 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const syncUserLibrary = useCallback(async () => {
-    const [likesData, playlistsData] = await Promise.all([
+    const [likesData, playlistsData, historyData] = await Promise.all([
       getLikedTracks(),
       getPlaylists(),
+      getPlaybackHistory(),
     ]);
     setLikedTracks(likesData);
     setLikedIds(new Set(likesData.map((item) => item.externalId)));
     setPlaylists(playlistsData);
+    setHistoryTracks(historyData);
   }, []);
 
   useEffect(() => {
@@ -106,6 +112,7 @@ export function App() {
             setLikedTracks([]);
             setLikedIds(new Set());
             setPlaylists([]);
+            setHistoryTracks([]);
             setActivePlaylist(null);
           }
         }
@@ -168,6 +175,18 @@ export function App() {
     audio.volume = Math.min(1, Math.max(0, volume / 100));
   }, [volume, muted]);
 
+  const pushTrackToHistory = useCallback((track: CatalogTrack) => {
+    if (track.isLocal || !getStoredToken()) return;
+
+    const targetKey = getTrackKey(track);
+    setHistoryTracks((prev) => {
+      const filtered = prev.filter((item) => getTrackKey(item) !== targetKey);
+      return [track, ...filtered].slice(0, 30);
+    });
+
+    void recordPlaybackHistory(track).catch(() => {});
+  }, []);
+
   const playTrackItem = useCallback(
     async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[]) => {
       const audio = audioRef.current;
@@ -198,11 +217,12 @@ export function App() {
         audio.src = track.streamUrl;
         audio.load();
         await audio.play();
+        pushTrackToHistory(track);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Falha ao reproduzir áudio');
       }
     },
-    [currentTrack],
+    [currentTrack, pushTrackToHistory],
   );
 
   const handleNext = useCallback(
@@ -345,6 +365,7 @@ export function App() {
         setLikedTracks([]);
         setLikedIds(new Set());
         setPlaylists([]);
+        setHistoryTracks([]);
       }
     },
     [syncUserLibrary],
@@ -356,6 +377,7 @@ export function App() {
     setLikedTracks([]);
     setLikedIds(new Set());
     setPlaylists([]);
+    setHistoryTracks([]);
     setActivePlaylist(null);
   }, []);
 
@@ -394,6 +416,16 @@ export function App() {
     },
     [currentUser, likedIds, syncUserLibrary],
   );
+
+  const handleClearHistory = useCallback(async () => {
+    if (!currentUser || !getStoredToken()) return;
+    setHistoryTracks([]);
+    try {
+      await clearPlaybackHistory();
+    } catch {
+      await syncUserLibrary().catch(() => {});
+    }
+  }, [currentUser, syncUserLibrary]);
 
   const handleSelectFilter = useCallback(
     (filter: SidebarFilter | null) => {
@@ -690,6 +722,7 @@ export function App() {
             trendingTracks={trendingTracks}
             searchResults={searchResults}
             likedTracks={likedTracks}
+            historyTracks={historyTracks}
             queueTracks={queue}
             playlists={playlists}
             currentTrackKey={currentKey}
@@ -700,6 +733,7 @@ export function App() {
             onSelectSection={setSection}
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
             onToggleLike={(track) => void handleToggleLike(track)}
+            onClearHistory={() => void handleClearHistory()}
             onAddTrackToPlaylist={(playlistId, track) =>
               void handleAddTrackToPlaylist(playlistId, track)
             }
