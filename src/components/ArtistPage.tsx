@@ -47,44 +47,36 @@ export function ArtistPage({
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel">
-      <div className="relative overflow-hidden border-b border-line">
+      <div className="relative flex min-h-85 flex-col justify-between overflow-hidden border-b border-line sm:min-h-97.5">
         {heroImage && (
           <img
             src={heroImage}
             alt={profile.name}
-            className="absolute inset-0 size-full object-cover object-center opacity-35"
+            className="absolute inset-0 size-full object-cover object-[center_25%] opacity-85"
           />
         )}
-        <div className="absolute inset-0 bg-linear-to-t from-panel via-panel/75 to-black/40" />
+        <div className="absolute inset-0 bg-linear-to-t from-panel via-panel/55 to-black/20" />
+        <div className="absolute inset-0 bg-linear-to-r from-panel/80 via-transparent to-transparent" />
 
-        <div className="relative flex flex-col justify-between gap-6 p-6 pt-8 sm:pt-14">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="size-20 shrink-0 overflow-hidden rounded-full border border-white/15 bg-surface shadow-xl sm:size-24">
-                <AlbumArt
-                  artworkUrl={profile.avatarUrl}
-                  alt={profile.name}
-                  className="size-full rounded-full"
-                />
-              </div>
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
-                  {profile.subtitle}
-                </p>
-                <h1 className="mt-1 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                  {profile.name}
-                </h1>
-              </div>
-            </div>
+        <div className="relative flex justify-end p-6">
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-black/80"
+          >
+            <X className="size-3.5" />
+            Voltar
+          </button>
+        </div>
 
-            <button
-              type="button"
-              onClick={onBack}
-              className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-black/70 px-3.5 text-xs font-medium text-pale-slate backdrop-blur-md transition-colors hover:text-white"
-            >
-              <X className="size-3.5" />
-              Voltar
-            </button>
+        <div className="relative space-y-4 p-6 pt-12">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wider text-zinc-300">
+              {profile.subtitle}
+            </p>
+            <h1 className="mt-1 text-4xl font-bold tracking-tight text-white drop-shadow-sm sm:text-5xl">
+              {profile.name}
+            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
