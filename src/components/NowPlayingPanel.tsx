@@ -1,5 +1,13 @@
-import { useState } from 'react';
-import { Heart, ListMusic, Plus, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Heart,
+  ListMusic,
+  Play,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
   formatTime,
@@ -7,20 +15,23 @@ import {
   type CatalogTrack,
   type PlaylistSummary,
 } from '../services/listenApi.ts';
-import { IconButton } from './IconButton.tsx';
 
 export type PanelTab = 'nowPlaying' | 'queue';
 
-interface NowPlayingPanelProps {
+export interface NowPlayingPanelProps {
   panel: PanelTab;
   track: CatalogTrack | null;
   isLiked: boolean;
-  upNext: readonly CatalogTrack[];
-  playlists: readonly PlaylistSummary[];
+  upNext: CatalogTrack[];
+  queue: CatalogTrack[];
+  playlists: PlaylistSummary[];
   onClose: () => void;
   onToggleLike: (track: CatalogTrack) => void;
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
-  onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
+  onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
+  onMoveQueueItem: (index: number, direction: -1 | 1) => void;
+  onRemoveQueueItem: (index: number) => void;
+  onSelectArtist: (artistName: string) => void;
 }
 
 export function NowPlayingPanel({
@@ -28,169 +39,206 @@ export function NowPlayingPanel({
   track,
   isLiked,
   upNext,
+  queue,
   playlists,
   onClose,
   onToggleLike,
   onAddTrackToPlaylist,
   onPlayTrack,
+  onMoveQueueItem,
+  onRemoveQueueItem,
+  onSelectArtist,
 }: NowPlayingPanelProps) {
-  const [playlistMenuOpen, setPlaylistMenuOpen] = useState(false);
+  const currentKey = track ? getTrackKey(track) : null;
 
   return (
-    <aside className="hidden w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel lg:flex xl:w-85">
-      <div className="flex items-center justify-between gap-2 px-4 pb-3 pt-4">
-        <span className="truncate text-sm font-semibold">
-          {panel === 'queue' ? 'Fila de reprodução' : track?.album ?? 'Tocando agora'}
-        </span>
-        <IconButton label="Fechar painel" size="xs" onClick={onClose} className="hover:bg-surface">
+    <aside className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel">
+      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        <div className="flex items-center gap-2">
+          <ListMusic className="size-4 text-pale-slate" />
+          <span className="text-xs font-semibold uppercase tracking-wider text-white">
+            {panel === 'queue' ? 'Fila de Reprodução' : 'Tocando Agora'}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md p-1 text-pale-slate transition-colors hover:bg-surface hover:text-white"
+        >
           <X className="size-4" />
-        </IconButton>
+        </button>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-5">
-        {panel === 'queue' ? (
+      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+        {panel === 'nowPlaying' && (
           <>
-            <div className="space-y-2">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
-                Tocando agora
-              </h3>
-              {track ? (
-                <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-2.5">
-                  <AlbumArt
-                    artworkUrl={track.artworkUrl}
-                    alt={track.title}
-                    className="size-11 rounded-md"
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-semibold">{track.title}</div>
-                    <div className="truncate text-xs text-pale-slate">{track.artist}</div>
+            {track ? (
+              <div className="space-y-3">
+                <AlbumArt
+                  artworkUrl={track.artworkUrl}
+                  alt={track.title}
+                  className="aspect-square w-full rounded-xl"
+                />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-base font-bold text-white">
+                      {track.title}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => onSelectArtist(track.artist)}
+                      className="truncate text-left text-xs text-pale-slate hover:text-white hover:underline"
+                    >
+                      {track.artist}
+                    </button>
                   </div>
-                </div>
-              ) : (
-                <p className="text-xs text-pale-slate">Nenhuma faixa selecionada.</p>
-              )}
-            </div>
 
-            <div className="space-y-1.5">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-pale-slate">
-                Próximas na fila
-              </h3>
+                  {!track.isLocal && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleLike(track)}
+                      className={`rounded-md p-1.5 transition-colors hover:bg-surface ${
+                        isLiked ? 'text-white' : 'text-pale-slate hover:text-white'
+                      }`}
+                    >
+                      <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
+                    </button>
+                  )}
+                </div>
+
+                {!track.isLocal && playlists.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    <p className="text-[11px] font-medium text-pale-slate">
+                      Salvar em playlist
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {playlists.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => onAddTrackToPlaylist(pl.id, track)}
+                          className="flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-pale-slate transition-colors hover:text-white"
+                        >
+                          <Plus className="size-3" />
+                          {pl.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="py-8 text-center text-xs text-pale-slate">
+                Escolha uma faixa para começar a ouvir.
+              </p>
+            )}
+
+            <div className="space-y-2 border-t border-line pt-4">
+              <p className="text-xs font-semibold text-white">A seguir</p>
               {upNext.length === 0 ? (
-                <p className="text-xs text-pale-slate">Sem próximas faixas na fila.</p>
+                <p className="text-xs text-pale-slate">Fila vazia no momento.</p>
               ) : (
-                upNext.map((t) => (
+                upNext.slice(0, 8).map((item) => (
                   <button
-                    key={getTrackKey(t)}
+                    key={getTrackKey(item)}
                     type="button"
-                    onClick={() => onPlayTrack(t, upNext)}
-                    className="flex w-full items-center justify-between gap-2.5 rounded-lg p-2 text-left transition-colors hover:bg-surface"
+                    onClick={() => onPlayTrack(item, queue)}
+                    className="flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-surface"
                   >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <AlbumArt
-                        artworkUrl={t.artworkUrl}
-                        alt={t.title}
-                        className="size-10 rounded"
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate text-[13px] font-medium text-white/90">
-                          {t.title}
-                        </span>
-                        <span className="block truncate text-xs text-pale-slate">
-                          {t.artist}
-                        </span>
+                    <AlbumArt
+                      artworkUrl={item.artworkUrl}
+                      alt={item.title}
+                      className="size-9 rounded"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-white">
+                        {item.title}
+                      </span>
+                      <span className="block truncate text-[11px] text-pale-slate">
+                        {item.artist}
                       </span>
                     </span>
                     <span className="text-[11px] tabular-nums text-pale-slate">
-                      {formatTime(t.durationSeconds)}
+                      {formatTime(item.durationSeconds)}
                     </span>
                   </button>
                 ))
               )}
             </div>
           </>
-        ) : track ? (
-          <>
-            <AlbumArt
-              artworkUrl={track.artworkUrl}
-              alt={track.title}
-              className="aspect-square w-full rounded-lg"
-            />
+        )}
 
-            <div className="relative flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="truncate text-xl font-semibold tracking-tight">{track.title}</h2>
-                <p className="truncate text-sm text-pale-slate">{track.artist}</p>
-              </div>
-              {!track.isLocal && (
-                <div className="flex shrink-0 items-center gap-1">
-                  <IconButton
-                    label={isLiked ? 'Remover das curtidas' : 'Curtir faixa'}
-                    active={isLiked}
-                    size="md"
-                    onClick={() => onToggleLike(track)}
-                    className="hover:bg-surface"
+        {panel === 'queue' && (
+          <div className="space-y-1.5">
+            {queue.length === 0 ? (
+              <p className="py-8 text-center text-xs text-pale-slate">
+                Nenhuma faixa na fila.
+              </p>
+            ) : (
+              queue.map((item, idx) => {
+                const key = getTrackKey(item);
+                const isCurrent = currentKey === key;
+                return (
+                  <div
+                    key={`${key}-${idx}`}
+                    className={`flex items-center justify-between gap-1.5 rounded-lg p-1.5 ${
+                      isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                    }`}
                   >
-                    <Heart className={`size-5 ${isLiked ? 'fill-white' : ''}`} />
-                  </IconButton>
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(item, queue)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <span className="w-4 text-center text-[11px] tabular-nums text-pale-slate">
+                        {isCurrent ? <Play className="inline size-3 fill-white text-white" /> : idx + 1}
+                      </span>
+                      <AlbumArt
+                        artworkUrl={item.artworkUrl}
+                        alt={item.title}
+                        className="size-8 rounded"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium text-white">
+                          {item.title}
+                        </span>
+                        <span className="block truncate text-[11px] text-pale-slate">
+                          {item.artist}
+                        </span>
+                      </span>
+                    </button>
 
-                  <IconButton
-                    label="Adicionar à playlist"
-                    size="md"
-                    onClick={() => setPlaylistMenuOpen((prev) => !prev)}
-                    className="hover:bg-surface"
-                  >
-                    <Plus className="size-5" />
-                  </IconButton>
-                </div>
-              )}
-
-              {playlistMenuOpen && !track.isLocal && (
-                <div className="absolute right-0 top-12 z-30 w-56 rounded-lg border border-line bg-[#121215] p-1.5 shadow-2xl">
-                  {playlists.length === 0 ? (
-                    <p className="px-2.5 py-2 text-xs text-pale-slate">
-                      Crie uma playlist primeiro em Sua Biblioteca.
-                    </p>
-                  ) : (
-                    playlists.map((pl) => (
-                      <button
-                        key={pl.id}
-                        type="button"
-                        onClick={() => {
-                          onAddTrackToPlaylist(pl.id, track);
-                          setPlaylistMenuOpen(false);
-                        }}
-                        className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-white transition-colors hover:bg-surface"
-                      >
-                        <ListMusic className="size-3.5 shrink-0 text-pale-slate" />
-                        <span className="truncate">{pl.name}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-
-            <section className="space-y-2 rounded-lg border border-line bg-surface/60 p-3.5">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-[12px] font-semibold text-white/85">Detalhes da faixa</h3>
-                <span className="truncate text-[11px] text-pale-slate">{track.provider}</span>
-              </div>
-              <div className="space-y-1.5 text-xs">
-                <div>
-                  <span className="text-pale-slate">Álbum: </span>
-                  <span className="text-white/90">{track.album}</span>
-                </div>
-                <div>
-                  <span className="text-pale-slate">Duração: </span>
-                  <span className="tabular-nums text-white/90">
-                    {formatTime(track.durationSeconds)}
-                  </span>
-                </div>
-              </div>
-            </section>
-          </>
-        ) : (
-          <p className="text-xs text-pale-slate">Clique em uma faixa para ver os detalhes.</p>
+                    <button
+                      type="button"
+                      title="Subir na fila"
+                      disabled={idx === 0}
+                      onClick={() => onMoveQueueItem(idx, -1)}
+                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Descer na fila"
+                      disabled={idx === queue.length - 1}
+                      onClick={() => onMoveQueueItem(idx, 1)}
+                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Remover da fila"
+                      onClick={() => onRemoveQueueItem(idx)}
+                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
         )}
       </div>
     </aside>

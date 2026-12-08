@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Edit3,
+  ListPlus,
+  Play,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
 import {
@@ -19,21 +28,29 @@ import {
   getCurrentUser,
   getLikedTracks,
   getPlaybackHistory,
+  getPlaybackSession,
   getPlaylistDetail,
   getPlaylists,
+  getRecommendations,
   getStoredToken,
   getTrackKey,
   getTrendingTracks,
+  recordListeningEvent,
   recordPlaybackHistory,
+  recordSearchQuery,
   removeTrackFromPlaylist,
+  reorderPlaylistTracks,
+  savePlaybackSession,
   searchCatalogTracks,
   setStoredToken,
   toggleLikeTrack,
+  updatePlaylist,
   type AuthResponse,
   type AuthUser,
   type CatalogTrack,
   type PlaylistDetail,
   type PlaylistSummary,
+  type RecommendationShelf,
   type RepeatMode,
 } from './services/listenApi.ts';
 
@@ -41,11 +58,13 @@ export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
+  const reportedCompletionKeyRef = useRef<string | null>(null);
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
+  const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
   const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
@@ -54,6 +73,9 @@ export function App() {
 
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [activePlaylist, setActivePlaylist] = useState<PlaylistDetail | null>(null);
+  const [editingPlaylist, setEditingPlaylist] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editDescription, setEditDescription] = useState('');
 
   const [queue, setQueue] = useState<CatalogTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
@@ -72,17 +94,52 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [toast]);
 
   const syncUserLibrary = useCallback(async () => {
-    const [likesData, playlistsData, historyData] = await Promise.all([
+    const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
       getLikedTracks(),
       getPlaylists(),
       getPlaybackHistory(),
+      getRecommendations().catch(() => ({ shelves: [] })),
+      getPlaybackSession().catch(() => null),
     ]);
+
     setLikedTracks(likesData);
     setLikedIds(new Set(likesData.map((item) => item.externalId)));
     setPlaylists(playlistsData);
     setHistoryTracks(historyData);
+    setRecommendationShelves(recsData.shelves);
+
+    if (sessionData) {
+      if (sessionData.queue.length > 0) {
+        setQueue(sessionData.queue);
+      }
+      if (sessionData.currentTrack) {
+        setCurrentTrack(sessionData.currentTrack);
+        setCurrentTime(sessionData.positionSeconds || 0);
+        setDuration(sessionData.currentTrack.durationSeconds || 0);
+        if (audioRef.current) {
+          audioRef.current.src = sessionData.currentTrack.streamUrl;
+          audioRef.current.load();
+          if (sessionData.positionSeconds > 0) {
+            audioRef.current.currentTime = sessionData.positionSeconds;
+          }
+        }
+      }
+      setShuffle(sessionData.shuffle);
+      setRepeat(sessionData.repeatMode);
+    }
   }, []);
 
   useEffect(() => {
@@ -96,7 +153,7 @@ export function App() {
         if (!active) return;
 
         setTrendingTracks(trendingData);
-        setQueue(trendingData);
+        setQueue((prev) => (prev.length === 0 ? trendingData : prev));
 
         const token = getStoredToken();
         if (token) {
@@ -113,6 +170,7 @@ export function App() {
             setLikedIds(new Set());
             setPlaylists([]);
             setHistoryTracks([]);
+            setRecommendationShelves([]);
             setActivePlaylist(null);
           }
         }
@@ -143,6 +201,7 @@ export function App() {
         const results = await searchCatalogTracks(trimmed, controller.signal);
         if (controller.signal.aborted) return;
         setSearchResults(results);
+        void recordSearchQuery(trimmed).catch(() => {});
       } catch (err) {
         if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Erro na busca');
@@ -158,22 +217,63 @@ export function App() {
   }, [searchQuery]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.muted = muted;
     audio.volume = Math.min(1, Math.max(0, volume / 100));
   }, [volume, muted]);
+
+  // Persiste sessão de reprodução periodicamente quando há usuário autenticado
+  useEffect(() => {
+    if (!currentUser || !getStoredToken()) return;
+
+    const timer = window.setTimeout(() => {
+      void savePlaybackSession({
+        currentTrack,
+        positionSeconds: currentTime,
+        shuffle,
+        repeatMode: repeat,
+        queue,
+      }).catch(() => {});
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [currentUser, currentTrack, currentTime, shuffle, repeat, queue]);
+
+  const flushTrackTelemetry = useCallback(
+    (track: CatalogTrack | null, listenedSec: number, totalSec: number, endedNaturally: boolean) => {
+      if (!track || track.isLocal || !getStoredToken()) return;
+      const key = `${getTrackKey(track)}:${Math.floor(listenedSec)}`;
+      const effectiveTotal = totalSec > 0 ? totalSec : track.durationSeconds || 0;
+      const reachedCompletion =
+        endedNaturally || (effectiveTotal > 0 && listenedSec >= effectiveTotal * 0.8);
+      const skippedEarly = !reachedCompletion && listenedSec > 0 && listenedSec < 30;
+
+      if (reachedCompletion && reportedCompletionKeyRef.current === getTrackKey(track)) {
+        return;
+      }
+      if (reachedCompletion) {
+        reportedCompletionKeyRef.current = getTrackKey(track);
+      }
+
+      if (listenedSec >= 3 || endedNaturally) {
+        void recordListeningEvent({
+          track,
+          listenedSeconds: Math.floor(listenedSec),
+          totalSeconds: Math.floor(effectiveTotal),
+          completed: reachedCompletion,
+          skippedEarly,
+        })
+          .then(() => {
+            if (reachedCompletion || key) {
+              return getRecommendations().then((r) => setRecommendationShelves(r.shelves));
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [],
+  );
 
   const pushTrackToHistory = useCallback((track: CatalogTrack) => {
     if (track.isLocal || !getStoredToken()) return;
@@ -208,6 +308,11 @@ export function App() {
         return;
       }
 
+      if (currentTrack && audio.currentTime > 0) {
+        flushTrackTelemetry(currentTrack, audio.currentTime, audio.duration || duration, false);
+      }
+
+      reportedCompletionKeyRef.current = null;
       setCurrentTrack(track);
       setCurrentTime(0);
       setDuration(track.durationSeconds || 0);
@@ -222,16 +327,73 @@ export function App() {
         setError(err instanceof Error ? err.message : 'Falha ao reproduzir áudio');
       }
     },
-    [currentTrack, pushTrackToHistory],
+    [currentTrack, duration, flushTrackTelemetry, pushTrackToHistory],
   );
+
+  const handleQueueTrack = useCallback(
+    (track: CatalogTrack, playNext = false) => {
+      const key = getTrackKey(track);
+      setQueue((prev) => {
+        const filtered = prev.filter((item) => getTrackKey(item) !== key);
+        if (!playNext) {
+          return [...filtered, track];
+        }
+        const currIdx = currentTrack
+          ? filtered.findIndex((item) => getTrackKey(item) === getTrackKey(currentTrack))
+          : -1;
+        const insertAt = currIdx >= 0 ? currIdx + 1 : 0;
+        const next = [...filtered];
+        next.splice(insertAt, 0, track);
+        return next;
+      });
+      notify(playNext ? `"${track.title}" toca a seguir` : `"${track.title}" adicionada à fila`);
+    },
+    [currentTrack, notify],
+  );
+
+  const handleQueueShelf = useCallback(
+    (tracks: readonly CatalogTrack[]) => {
+      if (tracks.length === 0) return;
+      setQueue((prev) => {
+        const existing = new Set(prev.map((item) => getTrackKey(item)));
+        const additions = tracks.filter((item) => !existing.has(getTrackKey(item)));
+        return prev.length === 0 ? [...tracks] : [...prev, ...additions];
+      });
+      notify(`${tracks.length} recomendações adicionadas à fila`);
+    },
+    [notify],
+  );
+
+  const handleMoveQueueItem = useCallback((index: number, direction: -1 | 1) => {
+    setQueue((prev) => {
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveQueueItem = useCallback((index: number) => {
+    setQueue((prev) => prev.filter((_, idx) => idx !== index));
+  }, []);
 
   const handleNext = useCallback(
     (auto = false) => {
       if (!currentTrack || queue.length === 0) return;
 
+      const audio = audioRef.current;
+      flushTrackTelemetry(
+        currentTrack,
+        audio?.currentTime || currentTime,
+        audio?.duration || duration,
+        auto,
+      );
+
       if (auto && repeat === 'one') {
-        const audio = audioRef.current;
         if (audio) {
+          reportedCompletionKeyRef.current = null;
           audio.currentTime = 0;
           void audio.play().catch(() => {});
         }
@@ -260,7 +422,7 @@ export function App() {
       const nextIndex = idx >= 0 ? (idx + 1) % queue.length : 0;
       void playTrackItem(queue[nextIndex]);
     },
-    [currentTrack, queue, repeat, shuffle, playTrackItem],
+    [currentTrack, currentTime, duration, flushTrackTelemetry, playTrackItem, queue, repeat, shuffle],
   );
 
   const handlePrev = useCallback(() => {
@@ -283,7 +445,14 @@ export function App() {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const onTimeUpdate = () => setCurrentTime(audio.currentTime || 0);
+    const onTimeUpdate = () => {
+      const now = audio.currentTime || 0;
+      setCurrentTime(now);
+      const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
+      if (currentTrack && total > 0 && now >= total * 0.8) {
+        flushTrackTelemetry(currentTrack, now, total, false);
+      }
+    };
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
@@ -306,7 +475,57 @@ export function App() {
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
     };
-  }, [handleNext]);
+  }, [currentTrack, duration, flushTrackTelemetry, handleNext]);
+
+  const handleTogglePlayPause = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+    if (audio.paused) {
+      void audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }, [currentTrack]);
+
+  const handleSeek = useCallback((seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = seconds;
+    setCurrentTime(seconds);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (isInput) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleTogglePlayPause();
+      } else if (e.key.toLowerCase() === 'm') {
+        setMuted((prev) => !prev);
+      } else if (e.key === 'ArrowRight') {
+        handleSeek(Math.min(duration || 0, currentTime + 10));
+      } else if (e.key === 'ArrowLeft') {
+        handleSeek(Math.max(0, currentTime - 10));
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentTime, duration, handleSeek, handleTogglePlayPause]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
@@ -330,30 +549,23 @@ export function App() {
     navigator.mediaSession.setActionHandler('nexttrack', () => handleNext(false));
   }, [currentTrack, isPlaying, handlePrev, handleNext]);
 
-  const handleTogglePlayPause = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio || !currentTrack) return;
-    if (audio.paused) {
-      void audio.play().catch(() => {});
-    } else {
-      audio.pause();
-    }
-  }, [currentTrack]);
-
-  const handleSeek = useCallback((seconds: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = seconds;
-    setCurrentTime(seconds);
-  }, []);
-
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
     setActivePlaylist(null);
+    setEditingPlaylist(false);
     if (!value.trim()) {
       setSearchResults([]);
       setIsLoading(false);
     }
+  }, []);
+
+  const handleSelectArtist = useCallback((artistName: string) => {
+    const clean = artistName.trim();
+    if (!clean || clean === 'Arquivo Local') return;
+    setActivePlaylist(null);
+    setEditingPlaylist(false);
+    setSection('Tudo');
+    setSearchQuery(clean);
   }, []);
 
   const handleAuthenticated = useCallback(
@@ -366,6 +578,7 @@ export function App() {
         setLikedIds(new Set());
         setPlaylists([]);
         setHistoryTracks([]);
+        setRecommendationShelves([]);
       }
     },
     [syncUserLibrary],
@@ -378,7 +591,9 @@ export function App() {
     setLikedIds(new Set());
     setPlaylists([]);
     setHistoryTracks([]);
+    setRecommendationShelves([]);
     setActivePlaylist(null);
+    setEditingPlaylist(false);
   }, []);
 
   const handleToggleLike = useCallback(
@@ -409,12 +624,14 @@ export function App() {
 
       try {
         await toggleLikeTrack(track);
-        await syncUserLibrary();
+        const recs = await getRecommendations().catch(() => null);
+        if (recs) setRecommendationShelves(recs.shelves);
+        notify(wasLiked ? 'Removida das curtidas' : 'Adicionada às curtidas');
       } catch {
         await syncUserLibrary().catch(() => {});
       }
     },
-    [currentUser, likedIds, syncUserLibrary],
+    [currentUser, likedIds, notify, syncUserLibrary],
   );
 
   const handleClearHistory = useCallback(async () => {
@@ -422,14 +639,16 @@ export function App() {
     setHistoryTracks([]);
     try {
       await clearPlaybackHistory();
+      notify('Histórico limpo');
     } catch {
       await syncUserLibrary().catch(() => {});
     }
-  }, [currentUser, syncUserLibrary]);
+  }, [currentUser, notify, syncUserLibrary]);
 
   const handleSelectFilter = useCallback(
     (filter: SidebarFilter | null) => {
       setActivePlaylist(null);
+      setEditingPlaylist(false);
       if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
         setAuthModalOpen(true);
         return;
@@ -449,8 +668,10 @@ export function App() {
       setPlaylists((prev) => [created, ...prev]);
       const detail = await getPlaylistDetail(created.id);
       setActivePlaylist(detail);
+      setEditingPlaylist(false);
+      notify(`Playlist "${created.name}" criada`);
     },
-    [currentUser],
+    [currentUser, notify],
   );
 
   const handleSelectPlaylist = useCallback(
@@ -461,9 +682,12 @@ export function App() {
       }
       setIsLoading(true);
       setError(null);
+      setEditingPlaylist(false);
       try {
         const detail = await getPlaylistDetail(playlistId);
         setActivePlaylist(detail);
+        setEditName(detail.name);
+        setEditDescription(detail.description ?? '');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erro ao abrir playlist');
       } finally {
@@ -473,12 +697,59 @@ export function App() {
     [currentUser],
   );
 
+  const handleSavePlaylistDetails = useCallback(async () => {
+    if (!activePlaylist || !editName.trim()) return;
+    const updatedSummary = await updatePlaylist(
+      activePlaylist.id,
+      editName.trim(),
+      editDescription.trim() || undefined,
+    );
+    setPlaylists((prev) =>
+      prev.map((p) => (p.id === updatedSummary.id ? updatedSummary : p)),
+    );
+    setActivePlaylist((prev) =>
+      prev
+        ? {
+            ...prev,
+            name: updatedSummary.name,
+            description: updatedSummary.description,
+            updatedAtUtc: updatedSummary.updatedAtUtc,
+          }
+        : null,
+    );
+    setEditingPlaylist(false);
+    notify('Playlist atualizada');
+  }, [activePlaylist, editDescription, editName, notify]);
+
+  const handleMovePlaylistTrack = useCallback(
+    async (index: number, direction: -1 | 1) => {
+      if (!activePlaylist) return;
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= activePlaylist.tracks.length) return;
+
+      const reordered = [...activePlaylist.tracks];
+      const [moved] = reordered.splice(index, 1);
+      reordered.splice(target, 0, moved);
+
+      setActivePlaylist((prev) => (prev ? { ...prev, tracks: reordered } : null));
+      try {
+        await reorderPlaylistTracks(activePlaylist.id, reordered);
+      } catch {
+        const fresh = await getPlaylistDetail(activePlaylist.id);
+        setActivePlaylist(fresh);
+      }
+    },
+    [activePlaylist],
+  );
+
   const handleDeleteActivePlaylist = useCallback(async () => {
     if (!activePlaylist) return;
     await deletePlaylist(activePlaylist.id);
     setPlaylists((prev) => prev.filter((p) => p.id !== activePlaylist.id));
     setActivePlaylist(null);
-  }, [activePlaylist]);
+    setEditingPlaylist(false);
+    notify('Playlist excluída');
+  }, [activePlaylist, notify]);
 
   const handleAddTrackToPlaylist = useCallback(
     async (playlistId: string, track: CatalogTrack) => {
@@ -486,14 +757,19 @@ export function App() {
         setAuthModalOpen(true);
         return;
       }
-      await addTrackToPlaylist(playlistId, track);
-      await syncUserLibrary();
-      if (activePlaylist?.id === playlistId) {
-        const updated = await getPlaylistDetail(playlistId);
-        setActivePlaylist(updated);
+      try {
+        await addTrackToPlaylist(playlistId, track);
+        await syncUserLibrary();
+        if (activePlaylist?.id === playlistId) {
+          const updated = await getPlaylistDetail(playlistId);
+          setActivePlaylist(updated);
+        }
+        notify(`"${track.title}" adicionada à playlist`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Não foi possível adicionar');
       }
     },
-    [currentUser, syncUserLibrary, activePlaylist],
+    [currentUser, notify, syncUserLibrary, activePlaylist],
   );
 
   const handleQuickCreatePlaylistAndAdd = useCallback(
@@ -505,8 +781,9 @@ export function App() {
       const created = await createPlaylist(name);
       await addTrackToPlaylist(created.id, track);
       await syncUserLibrary();
+      notify(`Criada "${name}" e faixa adicionada`);
     },
-    [currentUser, syncUserLibrary],
+    [currentUser, notify, syncUserLibrary],
   );
 
   const handleRemoveTrackFromPlaylist = useCallback(
@@ -516,8 +793,9 @@ export function App() {
       const updated = await getPlaylistDetail(activePlaylist.id);
       setActivePlaylist(updated);
       await syncUserLibrary();
+      notify('Faixa removida da playlist');
     },
-    [activePlaylist, syncUserLibrary],
+    [activePlaylist, notify, syncUserLibrary],
   );
 
   const handleImportLocalFiles = useCallback(
@@ -562,11 +840,17 @@ export function App() {
   const currentIndex = currentKey
     ? queue.findIndex((item) => getTrackKey(item) === currentKey)
     : -1;
-  const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 8);
+  const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 10);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-canvas text-white">
       <audio ref={audioRef} preload="metadata" />
+
+      {toast && (
+        <div className="fixed right-4 top-14 z-50 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+          {toast}
+        </div>
+      )}
 
       <TopBar
         searchQuery={searchQuery}
@@ -582,6 +866,7 @@ export function App() {
           setSearchQuery('');
           setSearchResults([]);
           setActivePlaylist(null);
+          setEditingPlaylist(false);
           setIsLoading(false);
           setSection('Tudo');
         }}
@@ -616,17 +901,56 @@ export function App() {
         {activePlaylist ? (
           <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
                   Playlist
                 </p>
-                <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                  {activePlaylist.name}
-                </h1>
-                {activePlaylist.description && (
-                  <p className="mt-1 text-sm text-pale-slate">
-                    {activePlaylist.description}
-                  </p>
+                {editingPlaylist ? (
+                  <div className="mt-2 max-w-md space-y-2">
+                    <input
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      placeholder="Nome da playlist"
+                      className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-white outline-none focus:border-white/40"
+                    />
+                    <input
+                      type="text"
+                      value={editDescription}
+                      onChange={(e) => setEditDescription(e.target.value)}
+                      placeholder="Descrição (opcional)"
+                      className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-pale-slate outline-none focus:border-white/40"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSavePlaylistDetails()}
+                        className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black"
+                      >
+                        <Check className="size-3.5" />
+                        Salvar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPlaylist(false)}
+                        className="flex h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate"
+                      >
+                        <X className="size-3.5" />
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                      {activePlaylist.name}
+                    </h1>
+                    {activePlaylist.description && (
+                      <p className="mt-1 text-sm text-pale-slate">
+                        {activePlaylist.description}
+                      </p>
+                    )}
+                  </>
                 )}
                 <p className="mt-2 text-xs text-pale-slate">
                   {activePlaylist.tracks.length}{' '}
@@ -647,6 +971,18 @@ export function App() {
                     Tocar
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditName(activePlaylist.name);
+                    setEditDescription(activePlaylist.description ?? '');
+                    setEditingPlaylist((prev) => !prev);
+                  }}
+                  className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+                >
+                  <Edit3 className="size-3.5" />
+                  Editar
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleDeleteActivePlaylist()}
@@ -670,7 +1006,7 @@ export function App() {
                   return (
                     <div
                       key={key}
-                      className={`flex items-center justify-between gap-3 rounded-lg p-2 transition-colors ${
+                      className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
                         isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
                       }`}
                     >
@@ -691,7 +1027,13 @@ export function App() {
                           <span className="block truncate text-sm font-medium text-white">
                             {track.title}
                           </span>
-                          <span className="block truncate text-xs text-pale-slate">
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectArtist(track.artist);
+                            }}
+                            className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
+                          >
                             {track.artist}
                           </span>
                         </span>
@@ -701,6 +1043,32 @@ export function App() {
                         {formatTime(track.durationSeconds)}
                       </span>
 
+                      <button
+                        type="button"
+                        title="Mover para cima"
+                        disabled={idx === 0}
+                        onClick={() => void handleMovePlaylistTrack(idx, -1)}
+                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                      >
+                        <ArrowUp className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Mover para baixo"
+                        disabled={idx === activePlaylist.tracks.length - 1}
+                        onClick={() => void handleMovePlaylistTrack(idx, 1)}
+                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                      >
+                        <ArrowDown className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Adicionar à fila"
+                        onClick={() => handleQueueTrack(track, false)}
+                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                      >
+                        <ListPlus className="size-4" />
+                      </button>
                       <button
                         type="button"
                         aria-label="Remover da playlist"
@@ -720,6 +1088,7 @@ export function App() {
             section={section}
             searchQuery={searchQuery}
             trendingTracks={trendingTracks}
+            recommendationShelves={recommendationShelves}
             searchResults={searchResults}
             likedTracks={likedTracks}
             historyTracks={historyTracks}
@@ -732,6 +1101,9 @@ export function App() {
             likedIds={likedIds}
             onSelectSection={setSection}
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onQueueTrack={handleQueueTrack}
+            onQueueShelf={handleQueueShelf}
+            onSelectArtist={handleSelectArtist}
             onToggleLike={(track) => void handleToggleLike(track)}
             onClearHistory={() => void handleClearHistory()}
             onAddTrackToPlaylist={(playlistId, track) =>
@@ -749,6 +1121,7 @@ export function App() {
             track={currentTrack}
             isLiked={isCurrentLiked}
             upNext={upNext}
+            queue={queue}
             playlists={playlists}
             onClose={() => setPanel(null)}
             onToggleLike={(track) => void handleToggleLike(track)}
@@ -756,6 +1129,9 @@ export function App() {
               void handleAddTrackToPlaylist(playlistId, track)
             }
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onMoveQueueItem={handleMoveQueueItem}
+            onRemoveQueueItem={handleRemoveQueueItem}
+            onSelectArtist={handleSelectArtist}
           />
         )}
       </div>
