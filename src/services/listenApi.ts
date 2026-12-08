@@ -12,15 +12,76 @@ export interface CatalogTrack {
   isLocal?: boolean;
 }
 
-export interface AuthUser {
+export interface RecommendationShelf {
+  id: string;
+  title: string;
+  subtitle: string;
+  tracks: CatalogTrack[];
+}
+
+export interface RecommendedAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  artworkUrl: string;
+  trackCount: number;
+  tracks: CatalogTrack[];
+}
+
+export interface RecommendationsPayload {
+  shelves: RecommendationShelf[];
+  albums: RecommendedAlbum[];
+}
+
+export interface ArtistCard {
   id: string;
   name: string;
+  subtitle: string;
+  avatarUrl: string;
+}
+
+export interface CatalogSearchOverview {
+  query: string;
+  artists: ArtistCard[];
+  albums: RecommendedAlbum[];
+  tracks: CatalogTrack[];
+}
+
+export interface ArtistProfile {
+  name: string;
+  subtitle: string;
+  bannerUrl: string;
+  avatarUrl: string;
+  topTracks: CatalogTrack[];
+  albums: RecommendedAlbum[];
+  singles: CatalogTrack[];
+  libraryTracks: CatalogTrack[];
+  relatedArtists: ArtistCard[];
+}
+
+export interface PlaybackSessionPayload {
+  currentTrack: CatalogTrack | null;
+  positionSeconds: number;
+  shuffle: boolean;
+  repeatMode: RepeatMode;
+  queue: CatalogTrack[];
+}
+
+export interface RecordListeningEventPayload {
+  track: CatalogTrack;
+  listenedSeconds: number;
+  totalSeconds: number;
+  completed: boolean;
+  skippedEarly: boolean;
+}
+
+export interface AuthUser {
+  id: string;
   email: string;
-  avatarUrl?: string | null;
+  displayName: string;
 }
 
 export interface AuthResponse {
-  token?: string;
   accessToken?: string;
   user: AuthUser;
 }
@@ -30,87 +91,45 @@ export interface PlaylistSummary {
   name: string;
   description?: string | null;
   trackCount: number;
-  coverUrl?: string | null;
   updatedAtUtc: string;
 }
 
-export interface PlaylistDetail {
-  id: string;
-  name: string;
-  description?: string | null;
-  updatedAtUtc: string;
+export interface PlaylistDetail extends PlaylistSummary {
   tracks: CatalogTrack[];
 }
 
-export interface RecommendationShelf {
-  id: string;
-  title: string;
-  subtitle: string;
-  tracks: CatalogTrack[];
-}
+const TOKEN_STORAGE_KEY = 'listen.auth.token';
 
-export interface RecommendationsResponse {
-  shelves: RecommendationShelf[];
-}
+export const API_BASE_URL =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
+  'http://localhost:5000';
 
-export interface PlaybackSessionState {
-  currentTrack: CatalogTrack | null;
-  positionSeconds: number;
-  shuffle: boolean;
-  repeatMode: RepeatMode;
-  queue: CatalogTrack[];
-}
-
-export interface ListeningEventPayload {
-  track: CatalogTrack;
-  listenedSeconds: number;
-  totalSeconds: number;
-  completed: boolean;
-  skippedEarly: boolean;
-}
-
-export interface RecommendedAlbum {
-  id: string;
-  title: string;
-  artist: string;
-  artworkUrl: string | null;
-  trackCount: number;
-  tracks: CatalogTrack[];
-}
-
-export interface RecommendationsResponse {
-  shelves: RecommendationShelf[];
-  albums: RecommendedAlbum[];
-}
-
-const TOKEN_STORAGE_KEY = 'listen_auth_token';
-
-const envApiUrl =
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_URL;
-
-export const API_BASE_URL = (envApiUrl || 'http://localhost:5000').replace(/\/+$/, '');
-
-function resolveAuthToken(auth: AuthResponse): string {
-  const token = auth.accessToken || auth.token || '';
-  if (token && !auth.accessToken) {
-    auth.accessToken = token;
-  }
-  return token;
-}
+let memoryToken: string | null = null;
 
 export function getStoredToken(): string | null {
+  if (memoryToken) return memoryToken;
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY) || window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    const localToken = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (localToken) {
+      memoryToken = localToken;
+      return localToken;
+    }
+    const sessionToken = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    if (sessionToken) {
+      memoryToken = sessionToken;
+      return sessionToken;
+    }
   } catch {
-    return null;
+    // Ignora bloqueio de storage
   }
+  return null;
 }
 
 export function setStoredToken(token: string | null, rememberMe = true): void {
+  memoryToken = token;
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-
     if (token) {
       if (rememberMe) {
         window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
@@ -119,19 +138,13 @@ export function setStoredToken(token: string | null, rememberMe = true): void {
       }
     }
   } catch {
-    // Ignora falha de storage em ambientes restritos
+    // Ignora bloqueio de storage
   }
 }
 
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const headers: Record<string, string> = {
-    ...(extra ?? {}),
-  };
-  const token = getStoredToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
+export function authHeaders(tokenOverride?: string | null): Record<string, string> {
+  const token = tokenOverride ?? getStoredToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 export function getTrackKey(track: Pick<CatalogTrack, 'provider' | 'externalId'>): string {
@@ -139,47 +152,47 @@ export function getTrackKey(track: Pick<CatalogTrack, 'provider' | 'externalId'>
 }
 
 export function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
   const total = Math.floor(seconds);
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-export async function loginWithEmail(email: string, password: string): Promise<AuthResponse> {
+async function parseAuthResponse(res: Response, fallbackMessage: string): Promise<AuthResponse> {
+  if (!res.ok) {
+    let message = fallbackMessage;
+    try {
+      const data = (await res.json()) as { message?: string; title?: string };
+      message = data?.message || data?.title || fallbackMessage;
+    } catch {
+      // Mantém mensagem padrão
+    }
+    throw new Error(message);
+  }
+  return (await res.json()) as AuthResponse;
+}
+
+export async function loginUser(email: string, password: string): Promise<AuthResponse> {
   const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Falha ao entrar');
-  }
-  const data: AuthResponse = await res.json();
-  const token = resolveAuthToken(data);
-  if (token) setStoredToken(token, true);
-  return data;
+  return parseAuthResponse(res, 'Falha ao entrar na conta');
 }
 
-export async function registerWithEmail(
-  name: string,
+export async function registerUser(
+  displayName: string,
   email: string,
   password: string,
 ): Promise<AuthResponse> {
   const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password }),
+    body: JSON.stringify({ displayName, email, password }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Falha ao criar conta');
-  }
-  const data: AuthResponse = await res.json();
-  const token = resolveAuthToken(data);
-  if (token) setStoredToken(token, true);
-  return data;
+  return parseAuthResponse(res, 'Falha ao criar conta');
 }
 
 export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
@@ -188,56 +201,63 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Falha ao entrar com Google');
-  }
-  const data: AuthResponse = await res.json();
-  const token = resolveAuthToken(data);
-  if (token) setStoredToken(token, true);
-  return data;
-}
-
-export const loginUser = loginWithEmail;
-export const registerUser = registerWithEmail;
-
-export async function getCurrentUser(token?: string): Promise<AuthUser> {
-  const headers: Record<string, string> = {};
-  const activeToken = token || getStoredToken();
-  if (activeToken) {
-    headers.Authorization = `Bearer ${activeToken}`;
-  }
-  const res = await fetch(`${API_BASE_URL}/api/auth/me`, { headers });
-  if (!res.ok) throw new Error('Sessão inválida');
-  return res.json();
+  return parseAuthResponse(res, 'Falha ao entrar com Google');
 }
 
 export async function getTrendingTracks(): Promise<CatalogTrack[]> {
   const res = await fetch(`${API_BASE_URL}/api/catalog/trending`);
-  if (!res.ok) throw new Error('Falha ao carregar tendências');
-  return res.json();
+  if (!res.ok) throw new Error('Falha ao carregar faixas em alta');
+  return (await res.json()) as CatalogTrack[];
 }
 
 export async function searchCatalogTracks(
   query: string,
   signal?: AbortSignal,
 ): Promise<CatalogTrack[]> {
-  if (!query.trim()) return [];
   const res = await fetch(
-    `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query.trim())}`,
+    `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query)}`,
     { signal },
   );
-  if (!res.ok) throw new Error('Falha ao buscar músicas');
-  return res.json();
+  if (!res.ok) throw new Error('Falha na busca do catálogo');
+  return (await res.json()) as CatalogTrack[];
 }
 
-export async function recordSearchQuery(query: string): Promise<void> {
-  if (!getStoredToken() || query.trim().length < 2) return;
-  await fetch(`${API_BASE_URL}/api/library/searches`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ query: query.trim() }),
+export async function searchCatalogOverview(
+  query: string,
+  signal?: AbortSignal,
+): Promise<CatalogSearchOverview> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/catalog/search/overview?q=${encodeURIComponent(query)}`,
+    {
+      headers: authHeaders(),
+      signal,
+    },
+  );
+  if (!res.ok) throw new Error('Falha ao buscar artistas, álbuns e músicas');
+  return (await res.json()) as CatalogSearchOverview;
+}
+
+export async function getArtistProfile(
+  artistName: string,
+  signal?: AbortSignal,
+): Promise<ArtistProfile> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}`,
+    {
+      headers: authHeaders(),
+      signal,
+    },
+  );
+  if (!res.ok) throw new Error('Falha ao carregar página do artista');
+  return (await res.json()) as ArtistProfile;
+}
+
+export async function getCurrentUser(tokenOverride?: string | null): Promise<AuthUser> {
+  const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+    headers: authHeaders(tokenOverride),
   });
+  if (!res.ok) throw new Error('Sessão inválida');
+  return (await res.json()) as AuthUser;
 }
 
 export async function getLikedTracks(): Promise<CatalogTrack[]> {
@@ -245,13 +265,16 @@ export async function getLikedTracks(): Promise<CatalogTrack[]> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao carregar curtidas');
-  return res.json();
+  return (await res.json()) as CatalogTrack[];
 }
 
 export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
+  const res = await fetch(`${API_BASE_URL}/api/library/likes/toggle`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao atualizar curtida');
@@ -262,13 +285,16 @@ export async function getPlaybackHistory(): Promise<CatalogTrack[]> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao carregar histórico');
-  return res.json();
+  return (await res.json()) as CatalogTrack[];
 }
 
 export async function recordPlaybackHistory(track: CatalogTrack): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/api/library/history`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao registrar histórico');
@@ -287,7 +313,15 @@ export async function getPlaylists(): Promise<PlaylistSummary[]> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao carregar playlists');
-  return res.json();
+  return (await res.json()) as PlaylistSummary[];
+}
+
+export async function getPlaylistDetail(playlistId: string): Promise<PlaylistDetail> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error('Falha ao carregar detalhes da playlist');
+  return (await res.json()) as PlaylistDetail;
 }
 
 export async function createPlaylist(
@@ -296,11 +330,14 @@ export async function createPlaylist(
 ): Promise<PlaylistSummary> {
   const res = await fetch(`${API_BASE_URL}/api/playlists`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
     body: JSON.stringify({ name, description }),
   });
   if (!res.ok) throw new Error('Falha ao criar playlist');
-  return res.json();
+  return (await res.json()) as PlaylistSummary;
 }
 
 export async function updatePlaylist(
@@ -309,20 +346,15 @@ export async function updatePlaylist(
   description?: string,
 ): Promise<PlaylistSummary> {
   const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
-    method: 'PATCH',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
     body: JSON.stringify({ name, description }),
   });
-  if (!res.ok) throw new Error('Falha ao editar playlist');
-  return res.json();
-}
-
-export async function getPlaylistDetail(playlistId: string): Promise<PlaylistDetail> {
-  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao abrir playlist');
-  return res.json();
+  if (!res.ok) throw new Error('Falha ao atualizar playlist');
+  return (await res.json()) as PlaylistSummary;
 }
 
 export async function deletePlaylist(playlistId: string): Promise<void> {
@@ -339,30 +371,13 @@ export async function addTrackToPlaylist(
 ): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}/tracks`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
     body: JSON.stringify(track),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Falha ao adicionar faixa');
-  }
-}
-
-export async function reorderPlaylistTracks(
-  playlistId: string,
-  tracks: readonly CatalogTrack[],
-): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}/tracks/reorder`, {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({
-      tracks: tracks.map((t) => ({
-        provider: t.provider,
-        externalId: t.externalId,
-      })),
-    }),
-  });
-  if (!res.ok) throw new Error('Falha ao reordenar faixas');
+  if (!res.ok) throw new Error('Falha ao adicionar faixa à playlist');
 }
 
 export async function removeTrackFromPlaylist(
@@ -377,59 +392,77 @@ export async function removeTrackFromPlaylist(
       headers: authHeaders(),
     },
   );
-  if (!res.ok) throw new Error('Falha ao remover faixa');
+  if (!res.ok) throw new Error('Falha ao remover faixa da playlist');
 }
 
-export async function recordListeningEvent(payload: ListeningEventPayload): Promise<void> {
-  if (!getStoredToken() || payload.track.isLocal) return;
-  await fetch(`${API_BASE_URL}/api/recommendations/events`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(payload),
+export async function reorderPlaylistTracks(
+  playlistId: string,
+  tracks: readonly CatalogTrack[],
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}/tracks/reorder`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify({ tracks }),
   });
+  if (!res.ok) throw new Error('Falha ao reordenar faixas da playlist');
 }
 
-export async function getRecommendations(): Promise<{
-  shelves: RecommendationShelf[];
-  albums: RecommendedAlbum[];
-}> {
-  const token = getStoredToken();
-  if (!token) return { shelves: [], albums: [] };
-
+export async function getRecommendations(): Promise<RecommendationsPayload> {
   const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) return { shelves: [], albums: [] };
-
-  const data = await res.json();
-  return {
-    shelves: Array.isArray(data?.shelves) ? data.shelves : [],
-    albums: Array.isArray(data?.albums) ? data.albums : [],
-  };
-}
-
-export async function getPlaybackSession(): Promise<PlaybackSessionState> {
-  const res = await fetch(`${API_BASE_URL}/api/library/session`, {
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error('Falha ao carregar sessão');
-  const raw = await res.json();
-  const mode: RepeatMode =
-    raw.repeatMode === 'all' || raw.repeatMode === 'one' ? raw.repeatMode : 'off';
-  return {
-    currentTrack: raw.currentTrack ?? null,
-    positionSeconds: Number(raw.positionSeconds) || 0,
-    shuffle: Boolean(raw.shuffle),
-    repeatMode: mode,
-    queue: Array.isArray(raw.queue) ? raw.queue : [],
-  };
+  if (!res.ok) throw new Error('Falha ao carregar recomendações');
+  return (await res.json()) as RecommendationsPayload;
 }
 
-export async function savePlaybackSession(session: PlaybackSessionState): Promise<void> {
-  if (!getStoredToken()) return;
-  await fetch(`${API_BASE_URL}/api/library/session`, {
-    method: 'PUT',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(session),
+export async function recordListeningEvent(
+  payload: RecordListeningEventPayload,
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/recommendations/events`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify(payload),
   });
+  if (!res.ok) throw new Error('Falha ao registrar evento de reprodução');
+}
+
+export async function recordSearchQuery(query: string): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/recommendations/search-query`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify({ query }),
+  });
+  if (!res.ok) throw new Error('Falha ao registrar busca');
+}
+
+export async function getPlaybackSession(): Promise<PlaybackSessionPayload | null> {
+  const res = await fetch(`${API_BASE_URL}/api/playback/session`, {
+    headers: authHeaders(),
+  });
+  if (res.status === 204 || res.status === 404) return null;
+  if (!res.ok) throw new Error('Falha ao carregar sessão de reprodução');
+  return (await res.json()) as PlaybackSessionPayload;
+}
+
+export async function savePlaybackSession(
+  payload: PlaybackSessionPayload,
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/playback/session`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Falha ao salvar sessão de reprodução');
 }

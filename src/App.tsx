@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
 import {
@@ -25,6 +26,7 @@ import {
   createPlaylist,
   deletePlaylist,
   formatTime,
+  getArtistProfile,
   getCurrentUser,
   getLikedTracks,
   getPlaybackHistory,
@@ -41,12 +43,14 @@ import {
   removeTrackFromPlaylist,
   reorderPlaylistTracks,
   savePlaybackSession,
-  searchCatalogTracks,
+  searchCatalogOverview,
   setStoredToken,
   toggleLikeTrack,
   updatePlaylist,
+  type ArtistProfile,
   type AuthResponse,
   type AuthUser,
+  type CatalogSearchOverview,
   type CatalogTrack,
   type PlaylistDetail,
   type PlaylistSummary,
@@ -54,6 +58,13 @@ import {
   type RecommendedAlbum,
   type RepeatMode,
 } from './services/listenApi.ts';
+
+const EMPTY_OVERVIEW: CatalogSearchOverview = {
+  query: '',
+  artists: [],
+  albums: [],
+  tracks: [],
+};
 
 export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -68,7 +79,8 @@ export function App() {
   const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
   const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
   const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
-  const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
+  const [activeArtist, setActiveArtist] = useState<ArtistProfile | null>(null);
+  const [searchOverview, setSearchOverview] = useState<CatalogSearchOverview>(EMPTY_OVERVIEW);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
@@ -177,6 +189,7 @@ export function App() {
             setRecommendationShelves([]);
             setRecommendedAlbums([]);
             setActiveAlbum(null);
+            setActiveArtist(null);
             setActivePlaylist(null);
           }
         }
@@ -204,9 +217,9 @@ export function App() {
       setIsLoading(true);
       setError(null);
       try {
-        const results = await searchCatalogTracks(trimmed, controller.signal);
+        const overview = await searchCatalogOverview(trimmed, controller.signal);
         if (controller.signal.aborted) return;
-        setSearchResults(results);
+        setSearchOverview(overview);
         void recordSearchQuery(trimmed).catch(() => {});
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -214,7 +227,7 @@ export function App() {
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
       }
-    }, 120);
+    }, 140);
 
     return () => {
       controller.abort();
@@ -248,7 +261,6 @@ export function App() {
   const flushTrackTelemetry = useCallback(
     (track: CatalogTrack | null, listenedSec: number, totalSec: number, endedNaturally: boolean) => {
       if (!track || track.isLocal || !getStoredToken()) return;
-      const key = `${getTrackKey(track)}:${Math.floor(listenedSec)}`;
       const effectiveTotal = totalSec > 0 ? totalSec : track.durationSeconds || 0;
       const reachedCompletion =
         endedNaturally || (effectiveTotal > 0 && listenedSec >= effectiveTotal * 0.8);
@@ -269,13 +281,10 @@ export function App() {
           completed: reachedCompletion,
           skippedEarly,
         })
-          .then(() => {
-            if (reachedCompletion || key) {
-              return getRecommendations().then((r) => {
-                setRecommendationShelves(Array.isArray(r?.shelves) ? r.shelves : []);
-                setRecommendedAlbums(Array.isArray(r?.albums) ? r.albums : []);
-              });
-            }
+          .then(() => getRecommendations())
+          .then((r) => {
+            setRecommendationShelves(Array.isArray(r?.shelves) ? r.shelves : []);
+            setRecommendedAlbums(Array.isArray(r?.albums) ? r.albums : []);
           })
           .catch(() => {});
       }
@@ -341,10 +350,11 @@ export function App() {
   const handleOpenAlbum = useCallback(
     (album: RecommendedAlbum, autoplayFirst = false) => {
       const albumTracks = Array.isArray(album.tracks) ? album.tracks : [];
+      setActiveArtist(null);
       setActivePlaylist(null);
       setEditingPlaylist(false);
       setSearchQuery('');
-      setSearchResults([]);
+      setSearchOverview(EMPTY_OVERVIEW);
       setActiveAlbum({
         ...album,
         trackCount: albumTracks.length,
@@ -358,6 +368,42 @@ export function App() {
       }
     },
     [notify, playTrackItem],
+  );
+
+  const handleOpenArtist = useCallback(async (artistName: string) => {
+    const clean = artistName.trim();
+    if (!clean || clean === 'Arquivo Local') return;
+
+    setIsLoading(true);
+    setError(null);
+    setActiveAlbum(null);
+    setActivePlaylist(null);
+    setEditingPlaylist(false);
+    setSearchQuery('');
+    setSearchOverview(EMPTY_OVERVIEW);
+
+    try {
+      const profile = await getArtistProfile(clean);
+      setActiveArtist(profile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao abrir página do artista');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const handleShufflePlay = useCallback(
+    (tracks: readonly CatalogTrack[]) => {
+      if (tracks.length === 0) return;
+      const copy = [...tracks];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      setShuffle(true);
+      void playTrackItem(copy[0], copy);
+    },
+    [playTrackItem],
   );
 
   const handleQueueTrack = useCallback(
@@ -582,22 +628,13 @@ export function App() {
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
     setActiveAlbum(null);
+    setActiveArtist(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
     if (!value.trim()) {
-      setSearchResults([]);
+      setSearchOverview(EMPTY_OVERVIEW);
       setIsLoading(false);
     }
-  }, []);
-
-  const handleSelectArtist = useCallback((artistName: string) => {
-    const clean = artistName.trim();
-    if (!clean || clean === 'Arquivo Local') return;
-    setActiveAlbum(null);
-    setActivePlaylist(null);
-    setEditingPlaylist(false);
-    setSection('Tudo');
-    setSearchQuery(clean);
   }, []);
 
   const handleAuthenticated = useCallback(
@@ -627,6 +664,7 @@ export function App() {
     setRecommendationShelves([]);
     setRecommendedAlbums([]);
     setActiveAlbum(null);
+    setActiveArtist(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
   }, []);
@@ -686,6 +724,7 @@ export function App() {
   const handleSelectFilter = useCallback(
     (filter: SidebarFilter | null) => {
       setActiveAlbum(null);
+      setActiveArtist(null);
       setActivePlaylist(null);
       setEditingPlaylist(false);
       if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
@@ -707,6 +746,7 @@ export function App() {
       setPlaylists((prev) => [created, ...prev]);
       const detail = await getPlaylistDetail(created.id);
       setActiveAlbum(null);
+      setActiveArtist(null);
       setActivePlaylist(detail);
       setEditingPlaylist(false);
       notify(`Playlist "${created.name}" criada`);
@@ -723,6 +763,7 @@ export function App() {
       setIsLoading(true);
       setError(null);
       setActiveAlbum(null);
+      setActiveArtist(null);
       setEditingPlaylist(false);
       try {
         const detail = await getPlaylistDetail(playlistId);
@@ -857,6 +898,7 @@ export function App() {
 
       setLocalTracks((prev) => [...imported, ...prev]);
       setActiveAlbum(null);
+      setActiveArtist(null);
       setActivePlaylist(null);
       setSidebarFilter('Locais');
       void playTrackItem(imported[0], imported);
@@ -901,13 +943,14 @@ export function App() {
         onSearchChange={handleSearchChange}
         onClearSearch={() => {
           setSearchQuery('');
-          setSearchResults([]);
+          setSearchOverview(EMPTY_OVERVIEW);
           setIsLoading(false);
         }}
         onHomeClick={() => {
           setSearchQuery('');
-          setSearchResults([]);
+          setSearchOverview(EMPTY_OVERVIEW);
           setActiveAlbum(null);
+          setActiveArtist(null);
           setActivePlaylist(null);
           setEditingPlaylist(false);
           setIsLoading(false);
@@ -932,6 +975,7 @@ export function App() {
           onSelectFilter={handleSelectFilter}
           onOpenLikesTab={() => {
             setActiveAlbum(null);
+            setActiveArtist(null);
             setActivePlaylist(null);
             setSection('Curtidas');
           }}
@@ -961,7 +1005,7 @@ export function App() {
                   <p className="mt-1 text-sm text-pale-slate">
                     <button
                       type="button"
-                      onClick={() => handleSelectArtist(activeAlbum.artist)}
+                      onClick={() => void handleOpenArtist(activeAlbum.artist)}
                       className="hover:text-white hover:underline"
                     >
                       {activeAlbum.artist}
@@ -1085,6 +1129,21 @@ export function App() {
               </div>
             )}
           </main>
+        ) : activeArtist ? (
+          <ArtistPage
+            profile={activeArtist}
+            currentTrackKey={currentKey}
+            isPlaying={isPlaying}
+            likedIds={likedIds}
+            onBack={() => setActiveArtist(null)}
+            onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onShufflePlay={handleShufflePlay}
+            onOpenAlbum={(album) => handleOpenAlbum(album, false)}
+            onPlayAlbum={(album) => handleOpenAlbum(album, true)}
+            onSelectArtist={(name) => void handleOpenArtist(name)}
+            onQueueTrack={handleQueueTrack}
+            onToggleLike={(track) => void handleToggleLike(track)}
+          />
         ) : activePlaylist ? (
           <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
@@ -1217,7 +1276,7 @@ export function App() {
                           <span
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleSelectArtist(track.artist);
+                              void handleOpenArtist(track.artist);
                             }}
                             className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
                           >
@@ -1277,7 +1336,7 @@ export function App() {
             trendingTracks={trendingTracks}
             recommendationShelves={recommendationShelves}
             recommendedAlbums={recommendedAlbums}
-            searchResults={searchResults}
+            searchOverview={searchOverview}
             likedTracks={likedTracks}
             historyTracks={historyTracks}
             queueTracks={queue}
@@ -1293,7 +1352,7 @@ export function App() {
             onPlayAlbum={(album) => handleOpenAlbum(album, true)}
             onQueueTrack={handleQueueTrack}
             onQueueShelf={handleQueueShelf}
-            onSelectArtist={handleSelectArtist}
+            onSelectArtist={(name) => void handleOpenArtist(name)}
             onToggleLike={(track) => void handleToggleLike(track)}
             onClearHistory={() => void handleClearHistory()}
             onAddTrackToPlaylist={(playlistId, track) =>
@@ -1321,7 +1380,7 @@ export function App() {
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
             onMoveQueueItem={handleMoveQueueItem}
             onRemoveQueueItem={handleRemoveQueueItem}
-            onSelectArtist={handleSelectArtist}
+            onSelectArtist={(name) => void handleOpenArtist(name)}
           />
         )}
       </div>

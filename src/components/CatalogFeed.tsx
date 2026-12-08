@@ -11,6 +11,7 @@ import { AlbumArt } from '../covers.tsx';
 import {
   formatTime,
   getTrackKey,
+  type CatalogSearchOverview,
   type CatalogTrack,
   type PlaylistSummary,
   type RecommendationShelf,
@@ -25,7 +26,7 @@ export interface CatalogFeedProps {
   trendingTracks: CatalogTrack[];
   recommendationShelves: RecommendationShelf[];
   recommendedAlbums: RecommendedAlbum[];
-  searchResults: CatalogTrack[];
+  searchOverview: CatalogSearchOverview;
   likedTracks: CatalogTrack[];
   historyTracks: CatalogTrack[];
   queueTracks: CatalogTrack[];
@@ -62,7 +63,7 @@ export function CatalogFeed({
   trendingTracks,
   recommendationShelves,
   recommendedAlbums,
-  searchResults,
+  searchOverview,
   likedTracks,
   historyTracks,
   queueTracks,
@@ -92,6 +93,9 @@ export function CatalogFeed({
 
   const safeShelves = Array.isArray(recommendationShelves) ? recommendationShelves : [];
   const safeAlbums = Array.isArray(recommendedAlbums) ? recommendedAlbums : [];
+  const searchArtists = Array.isArray(searchOverview?.artists) ? searchOverview.artists : [];
+  const searchAlbums = Array.isArray(searchOverview?.albums) ? searchOverview.albums : [];
+  const searchTracks = Array.isArray(searchOverview?.tracks) ? searchOverview.tracks : [];
 
   const dailyMixShelf =
     safeShelves.find((s) => s.id === 'daily-mix') ??
@@ -101,6 +105,68 @@ export function CatalogFeed({
   const discoveryShelf =
     safeShelves.find((s) => s.id === 'discovery-weekly') ??
     (safeShelves.length > 1 ? safeShelves[1] : null);
+
+  const renderAlbumGrid = (title: string, albums: readonly RecommendedAlbum[]) => {
+    if (albums.length === 0) return null;
+
+    return (
+      <section className="space-y-4">
+        <div className="flex items-end justify-between gap-2">
+          <h2 className="text-2xl font-bold tracking-tight text-white">{title}</h2>
+        </div>
+
+        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          {albums.slice(0, 6).map((album) => (
+            <div key={album.id} className="group space-y-2.5">
+              <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
+                <button
+                  type="button"
+                  onClick={() => onOpenAlbum(album)}
+                  className="block size-full text-left"
+                >
+                  <AlbumArt
+                    artworkUrl={album.artworkUrl}
+                    alt={album.title}
+                    className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                </button>
+                <button
+                  type="button"
+                  title={`Tocar ${album.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayAlbum(album);
+                  }}
+                  className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
+                >
+                  <Play className="size-4 fill-white" />
+                </button>
+              </div>
+
+              <div className="min-w-0 space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => onOpenAlbum(album)}
+                  className="block w-full truncate text-left text-[15px] font-semibold leading-snug text-white hover:underline"
+                >
+                  {album.title}
+                </button>
+                <p className="truncate text-xs text-pale-slate">
+                  Álbum ·{' '}
+                  <span
+                    onClick={() => onSelectArtist(album.artist)}
+                    className="cursor-pointer hover:text-white hover:underline"
+                  >
+                    {album.artist}
+                  </span>
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  };
 
   const renderTrackRow = (
     track: CatalogTrack,
@@ -356,70 +422,6 @@ export function CatalogFeed({
     </section>
   );
 
-  const renderAlbumsSection = () => {
-    if (safeAlbums.length === 0) return null;
-
-    return (
-      <section className="space-y-4">
-        <div className="flex items-end justify-between gap-2">
-          <h2 className="text-2xl font-bold tracking-tight text-white">
-            Álbuns para você
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {safeAlbums.slice(0, 6).map((album) => (
-            <div key={album.id} className="group space-y-2.5">
-              <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(album)}
-                  className="block size-full text-left"
-                >
-                  <AlbumArt
-                    artworkUrl={album.artworkUrl}
-                    alt={album.title}
-                    className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                </button>
-                <button
-                  type="button"
-                  title={`Tocar ${album.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayAlbum(album);
-                  }}
-                  className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
-                >
-                  <Play className="size-4 fill-white" />
-                </button>
-              </div>
-
-              <div className="min-w-0 space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(album)}
-                  className="block w-full truncate text-left text-[15px] font-semibold leading-snug text-white hover:underline"
-                >
-                  {album.title}
-                </button>
-                <p className="truncate text-xs text-pale-slate">
-                  Álbum ·{' '}
-                  <span
-                    onClick={() => onSelectArtist(album.artist)}
-                    className="cursor-pointer hover:text-white hover:underline"
-                  >
-                    {album.artist}
-                  </span>
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    );
-  };
-
   return (
     <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -466,24 +468,60 @@ export function CatalogFeed({
       )}
 
       {isSearching ? (
-        <section className="space-y-1">
-          <h2 className="mb-3 text-base font-semibold text-white">
-            Resultados para &ldquo;{trimmedQuery}&rdquo;
-          </h2>
-          {!isLoading && searchResults.length === 0 ? (
-            <p className="py-8 text-center text-xs text-pale-slate">
-              Nenhuma faixa encontrada.
-            </p>
-          ) : (
-            searchResults.map((track, idx) =>
-              renderTrackRow(track, idx, searchResults),
-            )
+        <div className="space-y-8">
+          {searchArtists.length > 0 && (
+            <section className="space-y-4">
+              <h2 className="text-xl font-bold tracking-tight text-white">
+                Artistas
+              </h2>
+              <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                {searchArtists.map((artist) => (
+                  <button
+                    key={artist.id}
+                    type="button"
+                    onClick={() => onSelectArtist(artist.name)}
+                    className="group flex flex-col items-center space-y-2.5 text-center"
+                  >
+                    <div className="aspect-square w-full overflow-hidden rounded-full border border-line bg-surface shadow-md">
+                      <AlbumArt
+                        artworkUrl={artist.avatarUrl}
+                        alt={artist.name}
+                        className="size-full rounded-full transition-transform duration-300 group-hover:scale-[1.04]"
+                      />
+                    </div>
+                    <div className="w-full min-w-0">
+                      <p className="truncate text-sm font-semibold text-white group-hover:underline">
+                        {artist.name}
+                      </p>
+                      <p className="truncate text-xs text-pale-slate">{artist.subtitle}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           )}
-        </section>
+
+          {renderAlbumGrid('Álbuns', searchAlbums)}
+
+          <section className="space-y-1">
+            <h2 className="mb-3 text-xl font-bold tracking-tight text-white">
+              Músicas
+            </h2>
+            {!isLoading && searchTracks.length === 0 ? (
+              <p className="py-8 text-center text-xs text-pale-slate">
+                Nenhuma faixa encontrada.
+              </p>
+            ) : (
+              searchTracks.map((track, idx) =>
+                renderTrackRow(track, idx, searchTracks),
+              )
+            )}
+          </section>
+        </div>
       ) : section === 'Recomendado' ? (
         <div className="space-y-8">
           {dailyMixShelf && renderMixShelf(dailyMixShelf)}
-          {renderAlbumsSection()}
+          {renderAlbumGrid('Álbuns para você', safeAlbums)}
           {discoveryShelf && renderMixShelf(discoveryShelf)}
         </div>
       ) : section === 'Em Alta' ? (
@@ -525,7 +563,7 @@ export function CatalogFeed({
       ) : (
         <div className="space-y-8">
           {dailyMixShelf && renderMixShelf(dailyMixShelf)}
-          {renderAlbumsSection()}
+          {renderAlbumGrid('Álbuns para você', safeAlbums)}
           {discoveryShelf && renderMixShelf(discoveryShelf)}
 
           <section className="space-y-1">
