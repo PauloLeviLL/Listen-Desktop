@@ -389,15 +389,22 @@ export async function recordListeningEvent(payload: ListeningEventPayload): Prom
   });
 }
 
-export async function getRecommendations(): Promise<RecommendationsResponse> {
+export async function getRecommendations(): Promise<{
+  shelves: RecommendationShelf[];
+  albums: RecommendedAlbum[];
+}> {
+  const token = getStoredToken();
+  if (!token) return { shelves: [], albums: [] };
+
   const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
-    headers: authHeaders(),
+    headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error('Falha ao carregar recomendações');
+  if (!res.ok) return { shelves: [], albums: [] };
+
   const data = await res.json();
   return {
-    shelves: Array.isArray(data.shelves) ? data.shelves : [],
-    albums: Array.isArray(data.albums) ? data.albums : [],
+    shelves: Array.isArray(data?.shelves) ? data.shelves : [],
+    albums: Array.isArray(data?.albums) ? data.albums : [],
   };
 }
 

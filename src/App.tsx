@@ -67,6 +67,7 @@ export function App() {
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
   const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
+  const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
   const [searchResults, setSearchResults] = useState<CatalogTrack[]>([]);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
@@ -121,8 +122,8 @@ export function App() {
     setLikedIds(new Set(likesData.map((item) => item.externalId)));
     setPlaylists(playlistsData);
     setHistoryTracks(historyData);
-    setRecommendationShelves(recsData.shelves);
-    setRecommendedAlbums(recsData.albums);
+    setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
+    setRecommendedAlbums(Array.isArray(recsData?.albums) ? recsData.albums : []);
 
     if (sessionData) {
       if (sessionData.queue.length > 0) {
@@ -175,6 +176,7 @@ export function App() {
             setHistoryTracks([]);
             setRecommendationShelves([]);
             setRecommendedAlbums([]);
+            setActiveAlbum(null);
             setActivePlaylist(null);
           }
         }
@@ -270,8 +272,8 @@ export function App() {
           .then(() => {
             if (reachedCompletion || key) {
               return getRecommendations().then((r) => {
-                setRecommendationShelves(r.shelves);
-                setRecommendedAlbums(r.albums);
+                setRecommendationShelves(Array.isArray(r?.shelves) ? r.shelves : []);
+                setRecommendedAlbums(Array.isArray(r?.albums) ? r.albums : []);
               });
             }
           })
@@ -334,6 +336,28 @@ export function App() {
       }
     },
     [currentTrack, duration, flushTrackTelemetry, pushTrackToHistory],
+  );
+
+  const handleOpenAlbum = useCallback(
+    (album: RecommendedAlbum, autoplayFirst = false) => {
+      const albumTracks = Array.isArray(album.tracks) ? album.tracks : [];
+      setActivePlaylist(null);
+      setEditingPlaylist(false);
+      setSearchQuery('');
+      setSearchResults([]);
+      setActiveAlbum({
+        ...album,
+        trackCount: albumTracks.length,
+        tracks: albumTracks,
+      });
+
+      if (autoplayFirst && albumTracks.length > 0) {
+        void playTrackItem(albumTracks[0], albumTracks);
+      } else if (albumTracks.length === 0) {
+        notify('Este álbum não possui faixas carregadas');
+      }
+    },
+    [notify, playTrackItem],
   );
 
   const handleQueueTrack = useCallback(
@@ -557,6 +581,7 @@ export function App() {
 
   const handleSearchChange = useCallback((value: string) => {
     setSearchQuery(value);
+    setActiveAlbum(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
     if (!value.trim()) {
@@ -568,6 +593,7 @@ export function App() {
   const handleSelectArtist = useCallback((artistName: string) => {
     const clean = artistName.trim();
     if (!clean || clean === 'Arquivo Local') return;
+    setActiveAlbum(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
     setSection('Tudo');
@@ -600,6 +626,7 @@ export function App() {
     setHistoryTracks([]);
     setRecommendationShelves([]);
     setRecommendedAlbums([]);
+    setActiveAlbum(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
   }, []);
@@ -634,8 +661,8 @@ export function App() {
         await toggleLikeTrack(track);
         const recs = await getRecommendations().catch(() => null);
         if (recs) {
-          setRecommendationShelves(recs.shelves);
-          setRecommendedAlbums(recs.albums);
+          setRecommendationShelves(Array.isArray(recs?.shelves) ? recs.shelves : []);
+          setRecommendedAlbums(Array.isArray(recs?.albums) ? recs.albums : []);
         }
         notify(wasLiked ? 'Removida das curtidas' : 'Adicionada às curtidas');
       } catch {
@@ -658,6 +685,7 @@ export function App() {
 
   const handleSelectFilter = useCallback(
     (filter: SidebarFilter | null) => {
+      setActiveAlbum(null);
       setActivePlaylist(null);
       setEditingPlaylist(false);
       if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
@@ -678,6 +706,7 @@ export function App() {
       const created = await createPlaylist(name, description);
       setPlaylists((prev) => [created, ...prev]);
       const detail = await getPlaylistDetail(created.id);
+      setActiveAlbum(null);
       setActivePlaylist(detail);
       setEditingPlaylist(false);
       notify(`Playlist "${created.name}" criada`);
@@ -693,6 +722,7 @@ export function App() {
       }
       setIsLoading(true);
       setError(null);
+      setActiveAlbum(null);
       setEditingPlaylist(false);
       try {
         const detail = await getPlaylistDetail(playlistId);
@@ -826,6 +856,7 @@ export function App() {
       if (imported.length === 0) return;
 
       setLocalTracks((prev) => [...imported, ...prev]);
+      setActiveAlbum(null);
       setActivePlaylist(null);
       setSidebarFilter('Locais');
       void playTrackItem(imported[0], imported);
@@ -876,6 +907,7 @@ export function App() {
         onHomeClick={() => {
           setSearchQuery('');
           setSearchResults([]);
+          setActiveAlbum(null);
           setActivePlaylist(null);
           setEditingPlaylist(false);
           setIsLoading(false);
@@ -899,6 +931,7 @@ export function App() {
           onToggleExpanded={setSidebarExpanded}
           onSelectFilter={handleSelectFilter}
           onOpenLikesTab={() => {
+            setActiveAlbum(null);
             setActivePlaylist(null);
             setSection('Curtidas');
           }}
@@ -909,7 +942,150 @@ export function App() {
           onPlayTrack={(track, list) => void playTrackItem(track, list)}
         />
 
-        {activePlaylist ? (
+        {activeAlbum ? (
+          <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+              <div className="flex min-w-0 flex-1 items-end gap-4">
+                <AlbumArt
+                  artworkUrl={activeAlbum.artworkUrl}
+                  alt={activeAlbum.title}
+                  className="size-28 shrink-0 rounded-lg shadow-lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+                    Álbum
+                  </p>
+                  <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-white">
+                    {activeAlbum.title}
+                  </h1>
+                  <p className="mt-1 text-sm text-pale-slate">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectArtist(activeAlbum.artist)}
+                      className="hover:text-white hover:underline"
+                    >
+                      {activeAlbum.artist}
+                    </button>
+                    {' · '}
+                    {activeAlbum.tracks.length}{' '}
+                    {activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeAlbum.tracks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleQueueShelf(activeAlbum.tracks)}
+                      className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+                    >
+                      <ListPlus className="size-3.5" />
+                      Na fila
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void playTrackItem(activeAlbum.tracks[0], activeAlbum.tracks)
+                      }
+                      className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+                    >
+                      <Play className="size-3.5 fill-black" />
+                      Tocar
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveAlbum(null)}
+                  className="flex h-9 items-center gap-1 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+                >
+                  <X className="size-3.5" />
+                  Voltar
+                </button>
+              </div>
+            </div>
+
+            {activeAlbum.tracks.length === 0 ? (
+              <p className="py-12 text-center text-sm text-pale-slate">
+                Nenhuma faixa encontrada neste álbum.
+              </p>
+            ) : (
+              <div className="mt-4 space-y-1">
+                {activeAlbum.tracks.map((track, idx) => {
+                  const key = getTrackKey(track);
+                  const isCurrent = currentKey === key;
+                  const isLiked = likedIds.has(track.externalId);
+                  return (
+                    <div
+                      key={key}
+                      className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
+                        isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void playTrackItem(track, activeAlbum.tracks)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      >
+                        <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
+                          {isCurrent && isPlaying ? '▶' : idx + 1}
+                        </span>
+                        <AlbumArt
+                          artworkUrl={track.artworkUrl}
+                          alt={track.title}
+                          className="size-10 rounded"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-white">
+                            {track.title}
+                          </span>
+                          <span className="block truncate text-xs text-pale-slate">
+                            {track.artist}
+                          </span>
+                        </span>
+                      </button>
+
+                      <span className="text-xs tabular-nums text-pale-slate">
+                        {formatTime(track.durationSeconds)}
+                      </span>
+
+                      <button
+                        type="button"
+                        title="Tocar a seguir"
+                        onClick={() => handleQueueTrack(track, true)}
+                        className="rounded-md px-2 py-1 text-[11px] text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                      >
+                        A seguir
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Adicionar à fila"
+                        onClick={() => handleQueueTrack(track, false)}
+                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                      >
+                        <ListPlus className="size-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        title={isLiked ? 'Descurtir' : 'Curtir'}
+                        onClick={() => void handleToggleLike(track)}
+                        className={`rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white ${
+                          isLiked ? 'text-white' : ''
+                        }`}
+                      >
+                        <span className="text-xs">{isLiked ? '♥' : '♡'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </main>
+        ) : activePlaylist ? (
           <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
               <div className="min-w-0 flex-1">
@@ -1113,6 +1289,8 @@ export function App() {
             likedIds={likedIds}
             onSelectSection={setSection}
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onOpenAlbum={(album) => handleOpenAlbum(album, false)}
+            onPlayAlbum={(album) => handleOpenAlbum(album, true)}
             onQueueTrack={handleQueueTrack}
             onQueueShelf={handleQueueShelf}
             onSelectArtist={handleSelectArtist}

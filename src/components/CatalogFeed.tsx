@@ -37,6 +37,8 @@ export interface CatalogFeedProps {
   likedIds: Set<string>;
   onSelectSection: (section: SectionTab) => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
+  onOpenAlbum: (album: RecommendedAlbum) => void;
+  onPlayAlbum: (album: RecommendedAlbum) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onQueueShelf: (tracks: readonly CatalogTrack[]) => void;
   onSelectArtist: (artistName: string) => void;
@@ -72,6 +74,8 @@ export function CatalogFeed({
   likedIds,
   onSelectSection,
   onPlayTrack,
+  onOpenAlbum,
+  onPlayAlbum,
   onQueueTrack,
   onQueueShelf,
   onSelectArtist,
@@ -86,52 +90,17 @@ export function CatalogFeed({
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length > 0;
 
+  const safeShelves = Array.isArray(recommendationShelves) ? recommendationShelves : [];
+  const safeAlbums = Array.isArray(recommendedAlbums) ? recommendedAlbums : [];
+
   const dailyMixShelf =
-    recommendationShelves.find((s) => s.id === 'daily-mix') ??
-    recommendationShelves[0] ??
+    safeShelves.find((s) => s.id === 'daily-mix') ??
+    safeShelves[0] ??
     null;
 
   const discoveryShelf =
-    recommendationShelves.find((s) => s.id === 'discovery-weekly') ??
-    (recommendationShelves.length > 1 ? recommendationShelves[1] : null);
-
-  const fallbackAlbums: RecommendedAlbum[] = (() => {
-    const sourceTracks = [
-      ...(dailyMixShelf?.tracks ?? []),
-      ...(discoveryShelf?.tracks ?? []),
-      ...trendingTracks,
-    ];
-    const seen = new Set<string>();
-    const items: RecommendedAlbum[] = [];
-
-    for (const track of sourceTracks) {
-      if (items.length >= 6) break;
-      const artistKey = track.artist.trim().toLowerCase();
-      if (!artistKey || seen.has(artistKey)) continue;
-      seen.add(artistKey);
-
-      const albumTitle =
-        track.album && track.album !== 'YouTube' ? track.album : track.title;
-
-      const artistTracks = sourceTracks.filter(
-        (t) => t.artist.trim().toLowerCase() === artistKey,
-      );
-
-      items.push({
-        id: `fallback-${track.externalId}`,
-        title: albumTitle,
-        artist: track.artist,
-        artworkUrl: track.artworkUrl,
-        trackCount: artistTracks.length || 1,
-        tracks: artistTracks.length > 0 ? artistTracks : [track],
-      });
-    }
-
-    return items;
-  })();
-
-  const albumsToDisplay =
-    recommendedAlbums.length > 0 ? recommendedAlbums : fallbackAlbums;
+    safeShelves.find((s) => s.id === 'discovery-weekly') ??
+    (safeShelves.length > 1 ? safeShelves[1] : null);
 
   const renderTrackRow = (
     track: CatalogTrack,
@@ -302,7 +271,7 @@ export function CatalogFeed({
           <p className="text-xs text-pale-slate">{shelf.subtitle}</p>
         </div>
 
-        {shelf.tracks.length > 0 && (
+        {(shelf.tracks?.length ?? 0) > 0 && (
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -324,7 +293,7 @@ export function CatalogFeed({
         )}
       </div>
 
-      {shelf.tracks.length === 0 ? (
+      {(shelf.tracks?.length ?? 0) === 0 ? (
         <p className="py-4 text-xs text-pale-slate">
           Ouça, curta ou adicione faixas a playlists para gerar este mix.
         </p>
@@ -388,7 +357,7 @@ export function CatalogFeed({
   );
 
   const renderAlbumsSection = () => {
-    if (albumsToDisplay.length === 0) return null;
+    if (safeAlbums.length === 0) return null;
 
     return (
       <section className="space-y-4">
@@ -399,31 +368,37 @@ export function CatalogFeed({
         </div>
 
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-          {albumsToDisplay.slice(0, 6).map((album) => (
+          {safeAlbums.slice(0, 6).map((album) => (
             <div key={album.id} className="group space-y-2.5">
-              <button
-                type="button"
-                onClick={() =>
-                  album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
-                }
-                className="relative block aspect-square w-full overflow-hidden rounded-md bg-surface text-left shadow-md"
-              >
-                <AlbumArt
-                  artworkUrl={album.artworkUrl}
-                  alt={album.title}
-                  className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-                <span className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity group-hover:opacity-100">
+              <div className="relative aspect-square w-full overflow-hidden rounded-md bg-surface shadow-md">
+                <button
+                  type="button"
+                  onClick={() => onOpenAlbum(album)}
+                  className="block size-full text-left"
+                >
+                  <AlbumArt
+                    artworkUrl={album.artworkUrl}
+                    alt={album.title}
+                    className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
+                  />
+                </button>
+                <button
+                  type="button"
+                  title={`Tocar ${album.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayAlbum(album);
+                  }}
+                  className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
+                >
                   <Play className="size-4 fill-white" />
-                </span>
-              </button>
+                </button>
+              </div>
 
               <div className="min-w-0 space-y-0.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    album.tracks.length > 0 && onPlayTrack(album.tracks[0], album.tracks)
-                  }
+                  onClick={() => onOpenAlbum(album)}
                   className="block w-full truncate text-left text-[15px] font-semibold leading-snug text-white hover:underline"
                 >
                   {album.title}
