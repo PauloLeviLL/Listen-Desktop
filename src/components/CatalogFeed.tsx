@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Clock,
   Heart,
@@ -27,6 +27,9 @@ export interface CatalogFeedProps {
   recommendationShelves: RecommendationShelf[];
   recommendedAlbums: RecommendedAlbum[];
   searchOverview: CatalogSearchOverview;
+  searchTracksLoading?: boolean;
+  searchAlbumsLoading?: boolean;
+  searchArtistsLoading?: boolean;
   likedTracks: CatalogTrack[];
   historyTracks: CatalogTrack[];
   queueTracks: CatalogTrack[];
@@ -112,13 +115,55 @@ function buildFallbackDiscoveryAlbums(
   }));
 }
 
-export function CatalogFeed({
+function AlbumGridSkeleton({ count = 4 }: { count?: number }) {
+  return (
+    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div key={idx} className="space-y-3">
+          <div className="aspect-square w-full animate-pulse rounded-lg border border-line bg-surface/70" />
+          <div className="space-y-1.5">
+            <div className="h-4 w-3/4 animate-pulse rounded bg-surface/80" />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-surface/60" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TrackListSkeleton({ count = 6 }: { count?: number }) {
+  return (
+    <div className="space-y-1.5">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="flex items-center justify-between gap-3 rounded-lg p-2"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="h-3 w-5 animate-pulse rounded bg-surface/60" />
+            <div className="size-11 shrink-0 animate-pulse rounded-md bg-surface/80" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="h-3.5 w-2/5 animate-pulse rounded bg-surface/80" />
+              <div className="h-3 w-1/4 animate-pulse rounded bg-surface/60" />
+            </div>
+          </div>
+          <div className="h-3 w-10 animate-pulse rounded bg-surface/60" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const CatalogFeed = memo(function CatalogFeed({
   section,
   searchQuery,
   trendingTracks,
   recommendationShelves,
   recommendedAlbums,
   searchOverview,
+  searchTracksLoading = false,
+  searchAlbumsLoading = false,
+  searchArtistsLoading = false,
   likedTracks,
   historyTracks,
   queueTracks,
@@ -144,7 +189,8 @@ export function CatalogFeed({
   const [newPlaylistName, setNewPlaylistName] = useState('');
 
   const trimmedQuery = searchQuery.trim();
-  const isSearching = trimmedQuery.length > 0;
+  const isSearching = trimmedQuery.length >= 2;
+  const isShortQuery = trimmedQuery.length === 1;
 
   const safeShelves = useMemo(
     () => (Array.isArray(recommendationShelves) ? recommendationShelves : []),
@@ -332,7 +378,7 @@ export function CatalogFeed({
             type="button"
             title={isLiked ? 'Descurtir' : 'Curtir'}
             onClick={() => onToggleLike(track)}
-            className={`rounded-md p-1.5 transition-colors hover:bg-gunmetal ${
+            className={`rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal ${
               isLiked ? 'text-white' : 'text-pale-slate hover:text-white'
             }`}
           >
@@ -514,7 +560,7 @@ export function CatalogFeed({
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {SECTION_TABS.map((tab) => {
-              const active = !isSearching && section === tab;
+              const active = !isSearching && !isShortQuery && section === tab;
               return (
                 <button
                   key={tab}
@@ -532,7 +578,7 @@ export function CatalogFeed({
             })}
           </div>
 
-          {section === 'Histórico' && !isSearching && historyTracks.length > 0 && (
+          {section === 'Histórico' && !isSearching && !isShortQuery && historyTracks.length > 0 && (
             <button
               type="button"
               onClick={onClearHistory}
@@ -550,13 +596,17 @@ export function CatalogFeed({
           </div>
         )}
 
-        {isLoading && (
-          <p className="py-8 text-center text-xs text-pale-slate">Carregando...</p>
+        {!isSearching && isLoading && (
+          <TrackListSkeleton count={6} />
         )}
 
-        {isSearching ? (
+        {isShortQuery ? (
+          <p className="py-8 text-center text-xs text-pale-slate">
+            Digite pelo menos 2 caracteres para pesquisar.
+          </p>
+        ) : isSearching ? (
           <div className="space-y-8">
-            {searchArtists.length > 0 && (
+            {searchArtists.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-xl font-bold tracking-tight text-white">
                   Artistas
@@ -586,15 +636,36 @@ export function CatalogFeed({
                   ))}
                 </div>
               </section>
-            )}
+            ) : searchArtistsLoading ? (
+              <section className="space-y-4">
+                <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
+                <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div key={idx} className="flex flex-col items-center space-y-2.5">
+                      <div className="aspect-square w-full animate-pulse rounded-full border border-line bg-surface/70" />
+                      <div className="h-3.5 w-2/3 animate-pulse rounded bg-surface/70" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
-            {renderAlbumGrid('Álbuns', searchAlbums)}
+            {searchAlbums.length > 0 ? (
+              renderAlbumGrid('Álbuns', searchAlbums)
+            ) : searchAlbumsLoading ? (
+              <section className="space-y-4">
+                <h2 className="text-2xl font-bold tracking-tight text-white">Álbuns</h2>
+                <AlbumGridSkeleton count={4} />
+              </section>
+            ) : null}
 
             <section className="space-y-1">
               <h2 className="mb-3 text-xl font-bold tracking-tight text-white">
                 Músicas
               </h2>
-              {!isLoading && searchTracks.length === 0 ? (
+              {searchTracks.length === 0 && searchTracksLoading ? (
+                <TrackListSkeleton count={6} />
+              ) : searchTracks.length === 0 ? (
                 <p className="py-8 text-center text-xs text-pale-slate">
                   Nenhuma faixa encontrada.
                 </p>
@@ -672,4 +743,4 @@ export function CatalogFeed({
       </div>
     </main>
   );
-}
+});

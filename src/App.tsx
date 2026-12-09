@@ -45,6 +45,7 @@ import {
   savePlaybackSession,
   searchCatalogOverview,
   setStoredToken,
+  streamCatalogSearch,
   toggleLikeTrack,
   updatePlaylist,
   type ArtistProfile,
@@ -71,6 +72,7 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
   const reportedCompletionKeyRef = useRef<string | null>(null);
+  const searchRequestIdRef = useRef(0);
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -81,6 +83,9 @@ export function App() {
   const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
   const [activeArtist, setActiveArtist] = useState<ArtistProfile | null>(null);
   const [searchOverview, setSearchOverview] = useState<CatalogSearchOverview>(EMPTY_OVERVIEW);
+  const [searchTracksLoading, setSearchTracksLoading] = useState(false);
+  const [searchAlbumsLoading, setSearchAlbumsLoading] = useState(false);
+  const [searchArtistsLoading, setSearchArtistsLoading] = useState(false);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
@@ -209,25 +214,86 @@ export function App() {
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (!trimmed) return;
+    if (trimmed.length < 2) return;
 
     const controller = new AbortController();
+    const requestId = ++searchRequestIdRef.current;
 
     const timeoutId = window.setTimeout(async () => {
-      setIsLoading(true);
+      if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+
+      setSearchOverview({
+        query: trimmed,
+        artists: [],
+        albums: [],
+        tracks: [],
+      });
+      setSearchTracksLoading(true);
+      setSearchAlbumsLoading(true);
+      setSearchArtistsLoading(true);
       setError(null);
+
+      let receivedAnyEvent = false;
+
       try {
-        const overview = await searchCatalogOverview(trimmed, controller.signal);
-        if (controller.signal.aborted) return;
-        setSearchOverview(overview);
-        void recordSearchQuery(trimmed).catch(() => {});
+        await streamCatalogSearch(
+          trimmed,
+          {
+            onTracks: (tracks) => {
+              if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+              receivedAnyEvent = true;
+              setSearchOverview((prev) => ({ ...prev, query: trimmed, tracks }));
+              setSearchTracksLoading(false);
+            },
+            onAlbums: (albums) => {
+              if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+              receivedAnyEvent = true;
+              setSearchOverview((prev) => ({ ...prev, query: trimmed, albums }));
+              setSearchAlbumsLoading(false);
+            },
+            onArtists: (artists) => {
+              if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+              receivedAnyEvent = true;
+              setSearchOverview((prev) => ({ ...prev, query: trimmed, artists }));
+              setSearchArtistsLoading(false);
+            },
+            onDone: () => {
+              if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+              setSearchTracksLoading(false);
+              setSearchAlbumsLoading(false);
+              setSearchArtistsLoading(false);
+            },
+          },
+          controller.signal,
+        );
+
+        if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          void recordSearchQuery(trimmed).catch(() => {});
+        }
       } catch (err) {
-        if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Erro na busca');
+        if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+
+        if (!receivedAnyEvent) {
+          try {
+            const overview = await searchCatalogOverview(trimmed, controller.signal);
+            if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+            setSearchOverview(overview);
+            void recordSearchQuery(trimmed).catch(() => {});
+          } catch (fallbackErr) {
+            if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+            setError(fallbackErr instanceof Error ? fallbackErr.message : 'Erro na busca');
+          }
+        } else {
+          setError(err instanceof Error ? err.message : 'Erro na busca');
+        }
       } finally {
-        if (!controller.signal.aborted) setIsLoading(false);
+        if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          setSearchTracksLoading(false);
+          setSearchAlbumsLoading(false);
+          setSearchArtistsLoading(false);
+        }
       }
-    }, 140);
+    }, 240);
 
     return () => {
       controller.abort();
@@ -626,13 +692,17 @@ export function App() {
   }, [currentTrack, isPlaying, handlePrev, handleNext]);
 
   const handleSearchChange = useCallback((value: string) => {
+    searchRequestIdRef.current += 1;
     setSearchQuery(value);
     setActiveAlbum(null);
     setActiveArtist(null);
     setActivePlaylist(null);
     setEditingPlaylist(false);
-    if (!value.trim()) {
+    if (value.trim().length < 2) {
       setSearchOverview(EMPTY_OVERVIEW);
+      setSearchTracksLoading(false);
+      setSearchAlbumsLoading(false);
+      setSearchArtistsLoading(false);
       setIsLoading(false);
     }
   }, []);
@@ -945,13 +1015,21 @@ export function App() {
           currentUser={currentUser}
           onSearchChange={handleSearchChange}
           onClearSearch={() => {
+            searchRequestIdRef.current += 1;
             setSearchQuery('');
             setSearchOverview(EMPTY_OVERVIEW);
+            setSearchTracksLoading(false);
+            setSearchAlbumsLoading(false);
+            setSearchArtistsLoading(false);
             setIsLoading(false);
           }}
           onHomeClick={() => {
+            searchRequestIdRef.current += 1;
             setSearchQuery('');
             setSearchOverview(EMPTY_OVERVIEW);
+            setSearchTracksLoading(false);
+            setSearchAlbumsLoading(false);
+            setSearchArtistsLoading(false);
             setActiveAlbum(null);
             setActiveArtist(null);
             setActivePlaylist(null);
@@ -1386,6 +1464,9 @@ export function App() {
               recommendationShelves={recommendationShelves}
               recommendedAlbums={recommendedAlbums}
               searchOverview={searchOverview}
+              searchTracksLoading={searchTracksLoading}
+              searchAlbumsLoading={searchAlbumsLoading}
+              searchArtistsLoading={searchArtistsLoading}
               likedTracks={likedTracks}
               historyTracks={historyTracks}
               queueTracks={queue}

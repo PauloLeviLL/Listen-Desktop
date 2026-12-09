@@ -47,6 +47,13 @@ export interface CatalogSearchOverview {
   tracks: CatalogTrack[];
 }
 
+export interface CatalogSearchStreamHandlers {
+  onTracks?: (tracks: CatalogTrack[]) => void;
+  onAlbums?: (albums: RecommendedAlbum[]) => void;
+  onArtists?: (artists: ArtistCard[]) => void;
+  onDone?: () => void;
+}
+
 export interface ArtistProfile {
   name: string;
   subtitle: string;
@@ -235,6 +242,81 @@ export async function searchCatalogOverview(
   );
   if (!res.ok) throw new Error('Falha ao buscar artistas, álbuns e músicas');
   return (await res.json()) as CatalogSearchOverview;
+}
+
+export async function streamCatalogSearch(
+  query: string,
+  handlers: CatalogSearchStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/catalog/search/stream?q=${encodeURIComponent(query)}`,
+    {
+      headers: authHeaders(),
+      signal,
+    },
+  );
+
+  if (!res.ok || !res.body) {
+    throw new Error('Falha na busca incremental do catálogo');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split('\n');
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+
+    try {
+      const parsed = JSON.parse(rawData) as unknown;
+      if (eventName === 'tracks' && Array.isArray(parsed)) {
+        handlers.onTracks?.(parsed as CatalogTrack[]);
+      } else if (eventName === 'albums' && Array.isArray(parsed)) {
+        handlers.onAlbums?.(parsed as RecommendedAlbum[]);
+      } else if (eventName === 'artists' && Array.isArray(parsed)) {
+        handlers.onArtists?.(parsed as ArtistCard[]);
+      } else if (eventName === 'done') {
+        handlers.onDone?.();
+      }
+    } catch {
+      // Ignora chunk JSON incompleto ou inválido
+    }
+  };
+
+  while (true) {
+    if (signal?.aborted) break;
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+
+    for (const part of parts) {
+      dispatchBlock(part);
+    }
+  }
+
+  if (buffer.trim()) {
+    dispatchBlock(buffer);
+  }
+  handlers.onDone?.();
 }
 
 export async function getArtistProfile(
