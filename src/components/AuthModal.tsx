@@ -7,6 +7,7 @@ import {
   setStoredToken,
   type AuthResponse,
 } from '../services/listenApi.ts';
+import { ListenLogo } from './ListenLogo.tsx';
 
 interface GoogleAccountsId {
   initialize: (config: {
@@ -169,9 +170,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         </button>
 
         <div className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-full border border-white/20 bg-[#121215]">
-            <span className="size-2.5 rounded-full bg-white" />
-          </span>
+          <ListenLogo className="size-8" />
           <span className="text-xl font-bold tracking-tight">Listen</span>
         </div>
 

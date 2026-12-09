@@ -1135,6 +1135,23 @@ export function App() {
             setIsLoading(false);
             setSection('Tudo');
           }}
+          onOpenLikes={() => {
+            artistRequestIdRef.current += 1;
+            setIsArtistLoading(false);
+            setActiveAlbum(null);
+            setActiveArtist(null);
+            setActivePlaylist(null);
+            setSection('Curtidas');
+          }}
+          onOpenHistory={() => {
+            artistRequestIdRef.current += 1;
+            setIsArtistLoading(false);
+            setActiveAlbum(null);
+            setActiveArtist(null);
+            setActivePlaylist(null);
+            setSection('Histórico');
+          }}
+          onToggleLibrary={() => setLibraryOpen((prev) => !prev)}
           onOpenAuth={() => setAuthModalOpen(true)}
           onLogout={handleLogout}
         />

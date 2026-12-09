@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
-  Bell,
   Compass,
+  Heart,
+  History,
   Home,
+  Library,
   LogIn,
   LogOut,
   Search,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../services/listenApi.ts';
+import { UserProfileSidebar, type NavItem } from './ui/menu.tsx';
+import { ListenLogo } from './ListenLogo.tsx';
 
 export interface TopBarProps {
   searchQuery: string;
@@ -19,6 +22,9 @@ export interface TopBarProps {
   onSearchChange: (value: string) => void;
   onClearSearch: () => void;
   onHomeClick: () => void;
+  onOpenLikes: () => void;
+  onOpenHistory: () => void;
+  onToggleLibrary: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
 }
@@ -30,30 +36,76 @@ export function TopBar({
   onSearchChange,
   onClearSearch,
   onHomeClick,
+  onOpenLikes,
+  onOpenHistory,
+  onToggleLibrary,
   onOpenAuth,
   onLogout,
 }: TopBarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [infoPopover, setInfoPopover] = useState<'notifications' | 'friends' | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!accountMenuOpen) return;
+
     const onDocClick = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setAccountMenuOpen(false);
-        setInfoPopover(null);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
 
-  const initials = currentUser
-    ? (currentUser.displayName || currentUser.email || 'U')
-        .trim()
-        .slice(0, 2)
-        .toUpperCase()
-    : null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAccountMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
+
+  const displayName = currentUser?.displayName || currentUser?.email || 'Conta Listen';
+  const initials = displayName.trim().slice(0, 2).toUpperCase();
+
+  const navItems: NavItem[] = [
+    {
+      label: 'Curtidas',
+      icon: <Heart className="size-4" />,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        onOpenLikes();
+      },
+    },
+    {
+      label: 'Histórico',
+      icon: <History className="size-4" />,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        onOpenHistory();
+      },
+    },
+    {
+      label: 'Biblioteca',
+      icon: <Library className="size-4" />,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        onToggleLibrary();
+      },
+    },
+    {
+      label: 'Buscar músicas',
+      icon: <Search className="size-4" />,
+      isSeparator: true,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        searchInputRef.current?.focus();
+      },
+    },
+  ];
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-transparent px-4">
@@ -63,12 +115,7 @@ export function TopBar({
           onClick={onHomeClick}
           className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-opacity hover:opacity-90"
         >
-          <span className="flex size-7 items-center justify-center rounded-md bg-white text-xs font-black text-black">
-            L
-          </span>
-          <span className="hidden text-sm font-bold tracking-tight text-white sm:inline">
-            Listen
-          </span>
+          <ListenLogo className="size-7" showWordmark />
         </button>
 
         <div className="hidden items-center gap-1 sm:flex">
@@ -91,7 +138,7 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 max-w-xl">
+      <div className="flex max-w-xl min-w-0 flex-1 items-center justify-center gap-2.5">
         <button
           type="button"
           title="Início"
@@ -137,39 +184,6 @@ export function TopBar({
       </div>
 
       <div ref={menuRef} className="relative flex shrink-0 items-center gap-1.5">
-        <button
-          type="button"
-          title="Notificações"
-          onClick={() =>
-            setInfoPopover((prev) => (prev === 'notifications' ? null : 'notifications'))
-          }
-          className="flex size-9 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
-        >
-          <Bell className="size-4" />
-        </button>
-
-        <button
-          type="button"
-          title="Atividade de amigos"
-          onClick={() => setInfoPopover((prev) => (prev === 'friends' ? null : 'friends'))}
-          className="flex size-9 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
-        >
-          <Users className="size-4" />
-        </button>
-
-        {infoPopover && (
-          <div className="absolute right-0 top-11 z-40 w-64 rounded-xl border border-line bg-surface p-3 text-xs shadow-xl">
-            <p className="font-semibold text-white">
-              {infoPopover === 'notifications' ? 'Notificações' : 'Atividade de amigos'}
-            </p>
-            <p className="mt-1 text-pale-slate">
-              {infoPopover === 'notifications'
-                ? 'Nenhuma novidade nova no momento.'
-                : 'Nenhuma atividade recente dos seus amigos.'}
-            </p>
-          </div>
-        )}
-
         {currentUser ? (
           <>
             <button
@@ -181,29 +195,28 @@ export function TopBar({
                 {initials}
               </span>
               <span className="hidden max-w-28 truncate md:inline">
-                {currentUser.displayName || currentUser.email}
+                {displayName}
               </span>
             </button>
 
             {accountMenuOpen && (
-              <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-line bg-surface p-2 shadow-xl">
-                <div className="border-b border-line px-2.5 py-2">
-                  <p className="truncate text-xs font-semibold text-white">
-                    {currentUser.displayName || 'Conta Listen'}
-                  </p>
-                  <p className="truncate text-[11px] text-pale-slate">{currentUser.email}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    onLogout();
+              <div className="absolute right-0 top-11 z-50">
+                <UserProfileSidebar
+                  user={{
+                    name: displayName,
+                    email: currentUser.email,
+                    initials,
                   }}
-                  className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
-                >
-                  <LogOut className="size-3.5" />
-                  Sair da conta
-                </button>
+                  navItems={navItems}
+                  logoutItem={{
+                    label: 'Sair da conta',
+                    icon: <LogOut className="size-4" />,
+                    onClick: () => {
+                      setAccountMenuOpen(false);
+                      onLogout();
+                    },
+                  }}
+                />
               </div>
             )}
           </>
