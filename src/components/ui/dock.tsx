@@ -100,9 +100,8 @@ function Dock({
     <motion.div
       style={{
         height,
-        scrollbarWidth: 'none',
       }}
-      className="mx-2 flex max-w-full items-center overflow-x-auto"
+      className="flex w-full items-center justify-center overflow-visible"
     >
       <motion.div
         onMouseMove={({ pageX }) => {
@@ -113,7 +112,7 @@ function Dock({
           isHovered.set(0);
           mouseX.set(Infinity);
         }}
-        className={`mx-auto flex w-fit items-center gap-2.5 rounded-2xl border border-white/10 bg-surface/95 px-3.5 shadow-2xl backdrop-blur-md ${className ?? ''}`}
+        className={`flex w-fit items-center justify-center gap-2.5 rounded-2xl border border-white/10 bg-surface/95 px-3.5 shadow-2xl backdrop-blur-md ${className ?? ''}`}
         style={{ height: panelHeight }}
         role="toolbar"
         aria-label="Biblioteca dock"

@@ -117,7 +117,7 @@ export function LibraryDock({
   };
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex flex-col items-center px-3">
+    <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center overflow-visible px-3">
       {expanded && (
         <div className="pointer-events-auto mb-2 w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-surface/95 shadow-2xl backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#161619] px-4 py-2.5">
@@ -412,8 +412,8 @@ export function LibraryDock({
         </div>
       )}
 
-      <div className="pointer-events-auto flex items-center justify-center">
-        <Dock className="items-center">
+      <div className="pointer-events-auto flex w-full items-center justify-center overflow-visible">
+        <Dock className="items-center justify-center">
           <DockItem
             onClick={() => onToggleExpanded(!expanded)}
             className={`aspect-square rounded-full border transition-colors ${

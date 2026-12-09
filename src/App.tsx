@@ -12,7 +12,6 @@ import {
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
-import { HeroAurora } from './components/HeroAurora.tsx';
 import {
   LibraryDock,
   type SidebarFilter,
@@ -20,6 +19,7 @@ import {
 import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { WarpGradient } from './components/ui/warp-gradient.tsx';
 import { AlbumArt } from './covers.tsx';
 import {
   addTrackToPlaylist,
@@ -1444,7 +1444,11 @@ export function App() {
             </main>
           ) : (
             <div className="relative min-h-0 flex-1 overflow-y-auto bg-canvas">
-              <HeroAurora className="pointer-events-none absolute inset-x-0 top-0 z-0 h-136" />
+              <WarpGradient
+                preset="tide"
+                grain={0.18}
+                className="pointer-events-none inset-x-0 -top-14 z-0 h-[calc(100%+3.5rem)]"
+              />
               <div className="relative z-10 flex min-h-full flex-col">
                 <CatalogFeed
                   section={section}
