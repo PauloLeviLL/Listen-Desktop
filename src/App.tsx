@@ -16,7 +16,11 @@ import {
   LibraryDock,
   type SidebarFilter,
 } from './components/LibraryDock.tsx';
-import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx';
+import {
+  NowPlayingPanel,
+  type NowPlayingClickTarget,
+  type PanelTab,
+} from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { WarpGradient } from './components/ui/warp-gradient.tsx';
@@ -37,6 +41,7 @@ import {
   getRecommendations,
   getStoredToken,
   getTrackKey,
+  getTrackLyrics,
   getTrendingTracks,
   recordListeningEvent,
   recordPlaybackHistory,
@@ -54,6 +59,7 @@ import {
   type AuthUser,
   type CatalogSearchOverview,
   type CatalogTrack,
+  type LyricLine,
   type PlaylistDetail,
   type PlaylistSummary,
   type RecommendationShelf,
@@ -116,6 +122,10 @@ export function App() {
 
   const [queue, setQueue] = useState<CatalogTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
+  const [lyricsState, setLyricsState] = useState<{
+    trackKey: string | null;
+    lines: LyricLine[];
+  }>({ trackKey: null, lines: [] });
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -133,6 +143,12 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+  const activeLyrics =
+    !currentTrack || currentTrack.isLocal || lyricsState.trackKey !== currentKey
+      ? []
+      : lyricsState.lines;
+
   const notify = useCallback((message: string) => {
     setToast(message);
   }, []);
@@ -142,6 +158,32 @@ export function App() {
     const id = window.setTimeout(() => setToast(null), 2600);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  useEffect(() => {
+    if (!currentTrack || currentTrack.isLocal || !currentKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+
+    void getTrackLyrics(currentTrack, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setLyricsState({
+          trackKey: currentKey,
+          lines: Array.isArray(res?.lines) ? res.lines : [],
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLyricsState({ trackKey: currentKey, lines: [] });
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [currentTrack, currentKey]);
 
   const syncUserLibrary = useCallback(async () => {
     const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
@@ -343,7 +385,12 @@ export function App() {
   }, [currentUser, currentTrack, currentTime, shuffle, repeat, queue]);
 
   const flushTrackTelemetry = useCallback(
-    (track: CatalogTrack | null, listenedSec: number, totalSec: number, endedNaturally: boolean) => {
+    (
+      track: CatalogTrack | null,
+      listenedSec: number,
+      totalSec: number,
+      endedNaturally: boolean,
+    ) => {
       if (!track || track.isLocal || !getStoredToken()) return;
       const effectiveTotal = totalSec > 0 ? totalSec : track.durationSeconds || 0;
       const reachedCompletion =
@@ -394,13 +441,13 @@ export function App() {
       if (!audio) return;
 
       const targetKey = getTrackKey(track);
-      const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+      const currentTrackKey = currentTrack ? getTrackKey(currentTrack) : null;
 
       if (nextQueue && nextQueue.length > 0) {
         setQueue([...nextQueue]);
       }
 
-      if (targetKey === currentKey && audio.src) {
+      if (targetKey === currentTrackKey && audio.src) {
         if (audio.paused) {
           await audio.play().catch(() => {});
         } else {
@@ -575,10 +622,10 @@ export function App() {
         return;
       }
 
-      const currentKey = getTrackKey(currentTrack);
+      const activeTrackKey = getTrackKey(currentTrack);
 
       if (shuffle) {
-        const candidates = queue.filter((t) => getTrackKey(t) !== currentKey);
+        const candidates = queue.filter((t) => getTrackKey(t) !== activeTrackKey);
         if (candidates.length > 0) {
           const picked = candidates[Math.floor(Math.random() * candidates.length)];
           void playTrackItem(picked);
@@ -586,7 +633,7 @@ export function App() {
         }
       }
 
-      const idx = queue.findIndex((t) => getTrackKey(t) === currentKey);
+      const idx = queue.findIndex((t) => getTrackKey(t) === activeTrackKey);
       const isLast = idx >= queue.length - 1;
 
       if (auto && isLast && repeat === 'off') {
@@ -610,8 +657,8 @@ export function App() {
       return;
     }
 
-    const currentKey = getTrackKey(currentTrack);
-    const idx = queue.findIndex((t) => getTrackKey(t) === currentKey);
+    const activeTrackKey = getTrackKey(currentTrack);
+    const idx = queue.findIndex((t) => getTrackKey(t) === activeTrackKey);
     const prevIndex = idx > 0 ? idx - 1 : queue.length - 1;
     void playTrackItem(queue[prevIndex]);
   }, [currentTrack, queue, playTrackItem]);
@@ -623,7 +670,8 @@ export function App() {
     const onTimeUpdate = () => {
       const now = audio.currentTime || 0;
       setCurrentTime(now);
-      const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
+      const total =
+        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
       if (currentTrack && total > 0 && now >= total * 0.8) {
         flushTrackTelemetry(currentTrack, now, total, false);
       }
@@ -668,6 +716,15 @@ export function App() {
     audio.currentTime = seconds;
     setCurrentTime(seconds);
   }, []);
+
+  const handleNowPlayingItemPress = useCallback(
+    (target: NowPlayingClickTarget) => {
+      if (target.kind === 'lyric' && typeof target.timeSeconds === 'number') {
+        handleSeek(target.timeSeconds);
+      }
+    },
+    [handleSeek],
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1033,12 +1090,7 @@ export function App() {
     setPanel((prev) => (prev === null ? lastPanelRef.current : null));
   };
 
-  const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
   const isCurrentLiked = currentTrack ? likedIds.has(currentTrack.externalId) : false;
-  const currentIndex = currentKey
-    ? queue.findIndex((item) => getTrackKey(item) === currentKey)
-    : -1;
-  const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 10);
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white">
@@ -1521,8 +1573,9 @@ export function App() {
           <NowPlayingPanel
             panel={panel}
             track={currentTrack}
+            currentTime={currentTime}
+            lyrics={activeLyrics}
             isLiked={isCurrentLiked}
-            upNext={upNext}
             queue={queue}
             playlists={playlists}
             onClose={() => setPanel(null)}
@@ -1534,6 +1587,7 @@ export function App() {
             onMoveQueueItem={handleMoveQueueItem}
             onRemoveQueueItem={handleRemoveQueueItem}
             onSelectArtist={(name) => void handleOpenArtist(name)}
+            onItemPress={handleNowPlayingItemPress}
           />
         )}
       </div>

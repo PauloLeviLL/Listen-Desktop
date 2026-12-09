@@ -12,6 +12,17 @@ export interface CatalogTrack {
   isLocal?: boolean;
 }
 
+export interface LyricLine {
+  timeSeconds?: number;
+  text: string;
+}
+
+export interface TrackLyricsResponse {
+  found: boolean;
+  synced: boolean;
+  lines: LyricLine[];
+}
+
 export interface RecommendationShelf {
   id: string;
   title: string;
@@ -332,6 +343,30 @@ export async function getArtistProfile(
   );
   if (!res.ok) throw new Error('Falha ao carregar página do artista');
   return (await res.json()) as ArtistProfile;
+}
+
+export async function getTrackLyrics(
+  track: Pick<CatalogTrack, 'title' | 'artist' | 'durationSeconds'>,
+  signal?: AbortSignal,
+): Promise<TrackLyricsResponse> {
+  const params = new URLSearchParams({
+    title: track.title,
+    artist: track.artist,
+  });
+
+  if (track.durationSeconds > 0) {
+    params.set('durationSeconds', String(Math.round(track.durationSeconds)));
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/catalog/lyrics?${params.toString()}`, {
+    signal,
+  });
+
+  if (!res.ok) {
+    return { found: false, synced: false, lines: [] };
+  }
+
+  return (await res.json()) as TrackLyricsResponse;
 }
 
 export async function getCurrentUser(tokenOverride?: string | null): Promise<AuthUser> {
