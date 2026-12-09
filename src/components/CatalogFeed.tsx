@@ -267,9 +267,9 @@ export const CatalogFeed = memo(function CatalogFeed({
                     e.stopPropagation();
                     onPlayAlbum(album);
                   }}
-                  className="liquid-glass-btn absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full text-white opacity-0 group-hover:opacity-100"
+                  className="absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full border border-black/15 bg-white text-black opacity-0 shadow-lg transition-all duration-200 hover:scale-105 hover:bg-zinc-200 group-hover:opacity-100"
                 >
-                  <Play className="size-4 fill-white" />
+                  <Play className="size-4 fill-black text-black" />
                 </button>
               </div>
 
