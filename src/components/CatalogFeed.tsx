@@ -509,165 +509,167 @@ export function CatalogFeed({
   );
 
   return (
-    <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {SECTION_TABS.map((tab) => {
-            const active = !isSearching && section === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => onSelectSection(tab)}
-                className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-white text-black'
-                    : 'border border-line bg-surface text-pale-slate hover:text-white'
-                }`}
-              >
-                {tab}
-              </button>
-            );
-          })}
-        </div>
+    <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto">
+      <div className="relative z-10 p-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SECTION_TABS.map((tab) => {
+              const active = !isSearching && section === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => onSelectSection(tab)}
+                  className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-white text-black'
+                      : 'border border-line bg-surface text-pale-slate hover:text-white'
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
+          </div>
 
-        {section === 'Histórico' && !isSearching && historyTracks.length > 0 && (
-          <button
-            type="button"
-            onClick={onClearHistory}
-            className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate transition-colors hover:text-white"
-          >
-            <Trash2 className="size-3.5" />
-            Limpar histórico
-          </button>
-        )}
-      </div>
-
-      {error && (
-        <div className="mb-4 rounded-lg border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs text-red-200">
-          {error}
-        </div>
-      )}
-
-      {isLoading && (
-        <p className="py-8 text-center text-xs text-pale-slate">Carregando...</p>
-      )}
-
-      {isSearching ? (
-        <div className="space-y-8">
-          {searchArtists.length > 0 && (
-            <section className="space-y-4">
-              <h2 className="text-xl font-bold tracking-tight text-white">
-                Artistas
-              </h2>
-              <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
-                {searchArtists.map((artist) => (
-                  <button
-                    key={artist.id}
-                    type="button"
-                    onClick={() => onSelectArtist(artist.name)}
-                    className="group flex flex-col items-center space-y-2.5 text-center"
-                  >
-                    <div className="aspect-square w-full overflow-hidden rounded-full border border-line bg-surface shadow-md">
-                      <AlbumArt
-                        artworkUrl={artist.avatarUrl}
-                        alt={artist.name}
-                        className="size-full rounded-full transition-transform duration-300 group-hover:scale-[1.04]"
-                      />
-                    </div>
-                    <div className="w-full min-w-0">
-                      <p className="truncate text-sm font-semibold text-white group-hover:underline">
-                        {artist.name}
-                      </p>
-                      <p className="truncate text-xs text-pale-slate">{artist.subtitle}</p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
+          {section === 'Histórico' && !isSearching && historyTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearHistory}
+              className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate transition-colors hover:text-white"
+            >
+              <Trash2 className="size-3.5" />
+              Limpar histórico
+            </button>
           )}
+        </div>
 
-          {renderAlbumGrid('Álbuns', searchAlbums)}
+        {error && (
+          <div className="mb-4 rounded-lg border border-red-500/40 bg-red-950/30 px-3.5 py-2 text-xs text-red-200">
+            {error}
+          </div>
+        )}
 
+        {isLoading && (
+          <p className="py-8 text-center text-xs text-pale-slate">Carregando...</p>
+        )}
+
+        {isSearching ? (
+          <div className="space-y-8">
+            {searchArtists.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="text-xl font-bold tracking-tight text-white">
+                  Artistas
+                </h2>
+                <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
+                  {searchArtists.map((artist) => (
+                    <button
+                      key={artist.id}
+                      type="button"
+                      onClick={() => onSelectArtist(artist.name)}
+                      className="group flex flex-col items-center space-y-2.5 text-center"
+                    >
+                      <div className="aspect-square w-full overflow-hidden rounded-full border border-line bg-surface shadow-md">
+                        <AlbumArt
+                          artworkUrl={artist.avatarUrl}
+                          alt={artist.name}
+                          className="size-full rounded-full transition-transform duration-300 group-hover:scale-[1.04]"
+                        />
+                      </div>
+                      <div className="w-full min-w-0">
+                        <p className="truncate text-sm font-semibold text-white group-hover:underline">
+                          {artist.name}
+                        </p>
+                        <p className="truncate text-xs text-pale-slate">{artist.subtitle}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {renderAlbumGrid('Álbuns', searchAlbums)}
+
+            <section className="space-y-1">
+              <h2 className="mb-3 text-xl font-bold tracking-tight text-white">
+                Músicas
+              </h2>
+              {!isLoading && searchTracks.length === 0 ? (
+                <p className="py-8 text-center text-xs text-pale-slate">
+                  Nenhuma faixa encontrada.
+                </p>
+              ) : (
+                searchTracks.map((track, idx) =>
+                  renderTrackRow(track, idx, searchTracks),
+                )
+              )}
+            </section>
+          </div>
+        ) : section === 'Recomendado' ? (
+          <div className="space-y-10">
+            {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
+            {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
+            {renderAlbumGrid(
+              'Radar de descobertas',
+              discoveryAlbums,
+              'Álbuns e lançamentos para explorar fora do óbvio',
+            )}
+          </div>
+        ) : section === 'Em Alta' ? (
           <section className="space-y-1">
-            <h2 className="mb-3 text-xl font-bold tracking-tight text-white">
-              Músicas
-            </h2>
-            {!isLoading && searchTracks.length === 0 ? (
+            <h2 className="mb-3 text-base font-semibold text-white">Em Alta</h2>
+            {trendingTracks.map((track, idx) =>
+              renderTrackRow(track, idx, trendingTracks),
+            )}
+          </section>
+        ) : section === 'Curtidas' ? (
+          <section className="space-y-1">
+            <h2 className="mb-3 text-base font-semibold text-white">Músicas Curtidas</h2>
+            {likedTracks.length === 0 ? (
               <p className="py-8 text-center text-xs text-pale-slate">
-                Nenhuma faixa encontrada.
+                Você ainda não curtiu nenhuma faixa.
               </p>
             ) : (
-              searchTracks.map((track, idx) =>
-                renderTrackRow(track, idx, searchTracks),
+              likedTracks.map((track, idx) =>
+                renderTrackRow(track, idx, likedTracks),
               )
             )}
           </section>
-        </div>
-      ) : section === 'Recomendado' ? (
-        <div className="space-y-10">
-          {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
-          {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
-          {renderAlbumGrid(
-            'Radar de descobertas',
-            discoveryAlbums,
-            'Álbuns e lançamentos para explorar fora do óbvio',
-          )}
-        </div>
-      ) : section === 'Em Alta' ? (
-        <section className="space-y-1">
-          <h2 className="mb-3 text-base font-semibold text-white">Em Alta</h2>
-          {trendingTracks.map((track, idx) =>
-            renderTrackRow(track, idx, trendingTracks),
-          )}
-        </section>
-      ) : section === 'Curtidas' ? (
-        <section className="space-y-1">
-          <h2 className="mb-3 text-base font-semibold text-white">Músicas Curtidas</h2>
-          {likedTracks.length === 0 ? (
-            <p className="py-8 text-center text-xs text-pale-slate">
-              Você ainda não curtiu nenhuma faixa.
-            </p>
-          ) : (
-            likedTracks.map((track, idx) =>
-              renderTrackRow(track, idx, likedTracks),
-            )
-          )}
-        </section>
-      ) : section === 'Histórico' ? (
-        <section className="space-y-1">
-          <div className="mb-3 flex items-center gap-2">
-            <Clock className="size-4 text-pale-slate" />
-            <h2 className="text-base font-semibold text-white">Histórico Recente</h2>
-          </div>
-          {historyTracks.length === 0 ? (
-            <p className="py-8 text-center text-xs text-pale-slate">
-              Nenhuma reprodução registrada ainda.
-            </p>
-          ) : (
-            historyTracks.map((track, idx) =>
-              renderTrackRow(track, idx, historyTracks),
-            )
-          )}
-        </section>
-      ) : (
-        <div className="space-y-10">
-          {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
-          {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
-          {renderAlbumGrid(
-            'Radar de descobertas',
-            discoveryAlbums,
-            'Álbuns e lançamentos para explorar fora do óbvio',
-          )}
-
+        ) : section === 'Histórico' ? (
           <section className="space-y-1">
-            <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Em Alta</h2>
-            {trendingTracks.map((track, idx) =>
-              renderTrackRow(track, idx, trendingTracks.length > 0 ? trendingTracks : queueTracks),
+            <div className="mb-3 flex items-center gap-2">
+              <Clock className="size-4 text-pale-slate" />
+              <h2 className="text-base font-semibold text-white">Histórico Recente</h2>
+            </div>
+            {historyTracks.length === 0 ? (
+              <p className="py-8 text-center text-xs text-pale-slate">
+                Nenhuma reprodução registrada ainda.
+              </p>
+            ) : (
+              historyTracks.map((track, idx) =>
+                renderTrackRow(track, idx, historyTracks),
+              )
             )}
           </section>
-        </div>
-      )}
+        ) : (
+          <div className="space-y-10">
+            {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
+            {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
+            {renderAlbumGrid(
+              'Radar de descobertas',
+              discoveryAlbums,
+              'Álbuns e lançamentos para explorar fora do óbvio',
+            )}
+
+            <section className="space-y-1">
+              <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Em Alta</h2>
+              {trendingTracks.map((track, idx) =>
+                renderTrackRow(track, idx, trendingTracks.length > 0 ? trendingTracks : queueTracks),
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </main>
   );
 }

@@ -24,8 +24,9 @@ interface TopBarProps {
   onLogout: () => void;
 }
 
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+function getInitials(displayName?: string | null, email?: string | null): string {
+  const source = (displayName ?? '').trim() || (email ?? '').trim();
+  const parts = source.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'U';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
@@ -41,8 +42,11 @@ export function TopBar({
   onOpenAuth,
   onLogout,
 }: TopBarProps) {
+  const labelText =
+    (currentUser?.displayName ?? '').trim() || (currentUser?.email ?? '').trim();
+
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-canvas px-4">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-transparent px-4">
       <div className="flex min-w-44 items-center gap-3">
         <div className="flex items-center gap-2.5">
           <span className="grid size-7 place-items-center rounded-full border border-line bg-surface">
@@ -118,23 +122,16 @@ export function TopBar({
         {currentUser ? (
           <div className="ml-1 flex items-center gap-1.5">
             <div
-              title={`${currentUser.name} (${currentUser.email})`}
+              title={
+                currentUser.email ? `${labelText} (${currentUser.email})` : labelText
+              }
               className="flex h-8 items-center gap-2 rounded-full border border-line bg-surface pl-1 pr-2.5 text-xs text-white"
             >
-              {currentUser.avatarUrl ? (
-                <img
-                  src={currentUser.avatarUrl}
-                  alt={currentUser.name}
-                  referrerPolicy="no-referrer"
-                  className="size-6 rounded-full object-cover"
-                />
-              ) : (
-                <span className="grid size-6 place-items-center rounded-full bg-gunmetal text-[10px] font-semibold tracking-wider text-white">
-                  {getInitials(currentUser.name)}
-                </span>
-              )}
+              <span className="grid size-6 place-items-center rounded-full bg-gunmetal text-[10px] font-semibold tracking-wider text-white">
+                {getInitials(currentUser.displayName, currentUser.email)}
+              </span>
               <span className="hidden max-w-28 truncate font-medium md:inline">
-                {currentUser.name}
+                {labelText}
               </span>
             </div>
 

@@ -926,8 +926,10 @@ export function App() {
     : -1;
   const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 10);
 
+  const isCatalogHome = !activeAlbum && !activeArtist && !activePlaylist;
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-canvas text-white">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white">
       <audio ref={audioRef} preload="metadata" />
 
       {toast && (
@@ -936,31 +938,33 @@ export function App() {
         </div>
       )}
 
-      <TopBar
-        searchQuery={searchQuery}
-        searchInputRef={searchInputRef}
-        currentUser={currentUser}
-        onSearchChange={handleSearchChange}
-        onClearSearch={() => {
-          setSearchQuery('');
-          setSearchOverview(EMPTY_OVERVIEW);
-          setIsLoading(false);
-        }}
-        onHomeClick={() => {
-          setSearchQuery('');
-          setSearchOverview(EMPTY_OVERVIEW);
-          setActiveAlbum(null);
-          setActiveArtist(null);
-          setActivePlaylist(null);
-          setEditingPlaylist(false);
-          setIsLoading(false);
-          setSection('Tudo');
-        }}
-        onOpenAuth={() => setAuthModalOpen(true)}
-        onLogout={handleLogout}
-      />
+      <div className="relative z-20">
+        <TopBar
+          searchQuery={searchQuery}
+          searchInputRef={searchInputRef}
+          currentUser={currentUser}
+          onSearchChange={handleSearchChange}
+          onClearSearch={() => {
+            setSearchQuery('');
+            setSearchOverview(EMPTY_OVERVIEW);
+            setIsLoading(false);
+          }}
+          onHomeClick={() => {
+            setSearchQuery('');
+            setSearchOverview(EMPTY_OVERVIEW);
+            setActiveAlbum(null);
+            setActiveArtist(null);
+            setActivePlaylist(null);
+            setEditingPlaylist(false);
+            setIsLoading(false);
+            setSection('Tudo');
+          }}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onLogout={handleLogout}
+        />
+      </div>
 
-      <div className="flex min-h-0 flex-1 gap-2 px-2 pb-2">
+      <div className="relative z-10 flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <LibrarySidebar
           expanded={sidebarExpanded}
           likedTracks={likedTracks}
@@ -986,383 +990,429 @@ export function App() {
           onPlayTrack={(track, list) => void playTrackItem(track, list)}
         />
 
-        {activeAlbum ? (
-          <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-              <div className="flex min-w-0 flex-1 items-end gap-4">
-                <AlbumArt
-                  artworkUrl={activeAlbum.artworkUrl}
-                  alt={activeAlbum.title}
-                  className="size-28 shrink-0 rounded-lg shadow-lg"
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {isCatalogHome && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 -top-14 z-0 h-136"
+              >
+                <div
+                  className="ambient-blob-cyan absolute -left-16 -top-24 h-128 w-xl rounded-full opacity-[0.55] blur-3xl"
+                  style={{
+                    background: 'radial-gradient(circle, #29a8d4 0%, transparent 72%)',
+                  }}
                 />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
-                    Álbum
-                  </p>
-                  <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-white">
-                    {activeAlbum.title}
-                  </h1>
-                  <p className="mt-1 text-sm text-pale-slate">
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenArtist(activeAlbum.artist)}
-                      className="hover:text-white hover:underline"
-                    >
-                      {activeAlbum.artist}
-                    </button>
-                    {' · '}
-                    {activeAlbum.tracks.length}{' '}
-                    {activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}
-                  </p>
+                <div
+                  className="ambient-blob-indigo absolute left-[18%] -top-28 h-120 w-lg rounded-full opacity-[0.52] blur-3xl"
+                  style={{
+                    background: 'radial-gradient(circle, #3b4ec9 0%, transparent 72%)',
+                  }}
+                />
+                <div
+                  className="ambient-blob-amber left-1/2 -translate-x-1/2 absolute -top-20 h-112 w-md rounded-full opacity-[0.42] blur-3xl"
+                  style={{
+                    background: 'radial-gradient(circle, #e6cf7a 0%, transparent 72%)',
+                  }}
+                />
+                <div
+                  className="ambient-blob-magenta absolute right-[18%] -top-24 h-120 w-lg rounded-full opacity-[0.50] blur-3xl"
+                  style={{
+                    background: 'radial-gradient(circle, #8f2968 0%, transparent 72%)',
+                  }}
+                />
+                <div
+                  className="ambient-blob-rose absolute -right-16 -top-24 h-128 w-xl rounded-full opacity-[0.58] blur-3xl"
+                  style={{
+                    background: 'radial-gradient(circle, #c7387d 0%, transparent 72%)',
+                  }}
+                />
+                <div
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-56"
+                  style={{
+                    background: 'linear-gradient(to bottom, transparent 0%, #000000 100%)',
+                  }}
+                />
+              </div>
+            )}
+
+          {activeAlbum ? (
+            <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+                <div className="flex min-w-0 flex-1 items-end gap-4">
+                  <AlbumArt
+                    artworkUrl={activeAlbum.artworkUrl}
+                    alt={activeAlbum.title}
+                    className="size-28 shrink-0 rounded-lg shadow-lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+                      Álbum
+                    </p>
+                    <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-white">
+                      {activeAlbum.title}
+                    </h1>
+                    <p className="mt-1 text-sm text-pale-slate">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenArtist(activeAlbum.artist)}
+                        className="hover:text-white hover:underline"
+                      >
+                        {activeAlbum.artist}
+                      </button>
+                      {' · '}
+                      {activeAlbum.tracks.length}{' '}
+                      {activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {activeAlbum.tracks.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleQueueShelf(activeAlbum.tracks)}
+                        className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+                      >
+                        <ListPlus className="size-3.5" />
+                        Na fila
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void playTrackItem(activeAlbum.tracks[0], activeAlbum.tracks)
+                        }
+                        className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+                      >
+                        <Play className="size-3.5 fill-black" />
+                        Tocar
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveAlbum(null)}
+                    className="flex h-9 items-center gap-1 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
+                  >
+                    <X className="size-3.5" />
+                    Voltar
+                  </button>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                {activeAlbum.tracks.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleQueueShelf(activeAlbum.tracks)}
-                      className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
-                    >
-                      <ListPlus className="size-3.5" />
-                      Na fila
-                    </button>
+              {activeAlbum.tracks.length === 0 ? (
+                <p className="py-12 text-center text-sm text-pale-slate">
+                  Nenhuma faixa encontrada neste álbum.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-1">
+                  {activeAlbum.tracks.map((track, idx) => {
+                    const key = getTrackKey(track);
+                    const isCurrent = currentKey === key;
+                    const isLiked = likedIds.has(track.externalId);
+                    return (
+                      <div
+                        key={key}
+                        className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
+                          isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void playTrackItem(track, activeAlbum.tracks)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
+                            {isCurrent && isPlaying ? '▶' : idx + 1}
+                          </span>
+                          <AlbumArt
+                            artworkUrl={track.artworkUrl}
+                            alt={track.title}
+                            className="size-10 rounded"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-white">
+                              {track.title}
+                            </span>
+                            <span className="block truncate text-xs text-pale-slate">
+                              {track.artist}
+                            </span>
+                          </span>
+                        </button>
+
+                        <span className="text-xs tabular-nums text-pale-slate">
+                          {formatTime(track.durationSeconds)}
+                        </span>
+
+                        <button
+                          type="button"
+                          title="Tocar a seguir"
+                          onClick={() => handleQueueTrack(track, true)}
+                          className="rounded-md px-2 py-1 text-[11px] text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                        >
+                          A seguir
+                        </button>
+
+                        <button
+                          type="button"
+                          title="Adicionar à fila"
+                          onClick={() => handleQueueTrack(track, false)}
+                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                        >
+                          <ListPlus className="size-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          title={isLiked ? 'Descurtir' : 'Curtir'}
+                          onClick={() => void handleToggleLike(track)}
+                          className={`rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white ${
+                            isLiked ? 'text-white' : ''
+                          }`}
+                        >
+                          <span className="text-xs">{isLiked ? '♥' : '♡'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </main>
+          ) : activeArtist ? (
+            <ArtistPage
+              profile={activeArtist}
+              currentTrackKey={currentKey}
+              isPlaying={isPlaying}
+              likedIds={likedIds}
+              onBack={() => setActiveArtist(null)}
+              onPlayTrack={(track, list) => void playTrackItem(track, list)}
+              onShufflePlay={handleShufflePlay}
+              onOpenAlbum={(album) => handleOpenAlbum(album, false)}
+              onPlayAlbum={(album) => handleOpenAlbum(album, true)}
+              onSelectArtist={(name) => void handleOpenArtist(name)}
+              onQueueTrack={handleQueueTrack}
+              onToggleLike={(track) => void handleToggleLike(track)}
+            />
+          ) : activePlaylist ? (
+            <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+                    Playlist
+                  </p>
+                  {editingPlaylist ? (
+                    <div className="mt-2 max-w-md space-y-2">
+                      <input
+                        type="text"
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
+                        placeholder="Nome da playlist"
+                        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-white outline-none focus:border-white/40"
+                      />
+                      <input
+                        type="text"
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        placeholder="Descrição (opcional)"
+                        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-pale-slate outline-none focus:border-white/40"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleSavePlaylistDetails()}
+                          className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black"
+                        >
+                          <Check className="size-3.5" />
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlaylist(false)}
+                          className="flex h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate"
+                        >
+                          <X className="size-3.5" />
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                        {activePlaylist.name}
+                      </h1>
+                      {activePlaylist.description && (
+                        <p className="mt-1 text-sm text-pale-slate">
+                          {activePlaylist.description}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  <p className="mt-2 text-xs text-pale-slate">
+                    {activePlaylist.tracks.length}{' '}
+                    {activePlaylist.tracks.length === 1 ? 'faixa' : 'faixas'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {activePlaylist.tracks.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
-                        void playTrackItem(activeAlbum.tracks[0], activeAlbum.tracks)
+                        void playTrackItem(activePlaylist.tracks[0], activePlaylist.tracks)
                       }
                       className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
                     >
                       <Play className="size-3.5 fill-black" />
                       Tocar
                     </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setActiveAlbum(null)}
-                  className="flex h-9 items-center gap-1 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
-                >
-                  <X className="size-3.5" />
-                  Voltar
-                </button>
-              </div>
-            </div>
-
-            {activeAlbum.tracks.length === 0 ? (
-              <p className="py-12 text-center text-sm text-pale-slate">
-                Nenhuma faixa encontrada neste álbum.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-1">
-                {activeAlbum.tracks.map((track, idx) => {
-                  const key = getTrackKey(track);
-                  const isCurrent = currentKey === key;
-                  const isLiked = likedIds.has(track.externalId);
-                  return (
-                    <div
-                      key={key}
-                      className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
-                        isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void playTrackItem(track, activeAlbum.tracks)}
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      >
-                        <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
-                          {isCurrent && isPlaying ? '▶' : idx + 1}
-                        </span>
-                        <AlbumArt
-                          artworkUrl={track.artworkUrl}
-                          alt={track.title}
-                          className="size-10 rounded"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-white">
-                            {track.title}
-                          </span>
-                          <span className="block truncate text-xs text-pale-slate">
-                            {track.artist}
-                          </span>
-                        </span>
-                      </button>
-
-                      <span className="text-xs tabular-nums text-pale-slate">
-                        {formatTime(track.durationSeconds)}
-                      </span>
-
-                      <button
-                        type="button"
-                        title="Tocar a seguir"
-                        onClick={() => handleQueueTrack(track, true)}
-                        className="rounded-md px-2 py-1 text-[11px] text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
-                      >
-                        A seguir
-                      </button>
-
-                      <button
-                        type="button"
-                        title="Adicionar à fila"
-                        onClick={() => handleQueueTrack(track, false)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
-                      >
-                        <ListPlus className="size-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        title={isLiked ? 'Descurtir' : 'Curtir'}
-                        onClick={() => void handleToggleLike(track)}
-                        className={`rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white ${
-                          isLiked ? 'text-white' : ''
-                        }`}
-                      >
-                        <span className="text-xs">{isLiked ? '♥' : '♡'}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </main>
-        ) : activeArtist ? (
-          <ArtistPage
-            profile={activeArtist}
-            currentTrackKey={currentKey}
-            isPlaying={isPlaying}
-            likedIds={likedIds}
-            onBack={() => setActiveArtist(null)}
-            onPlayTrack={(track, list) => void playTrackItem(track, list)}
-            onShufflePlay={handleShufflePlay}
-            onOpenAlbum={(album) => handleOpenAlbum(album, false)}
-            onPlayAlbum={(album) => handleOpenAlbum(album, true)}
-            onSelectArtist={(name) => void handleOpenArtist(name)}
-            onQueueTrack={handleQueueTrack}
-            onToggleLike={(track) => void handleToggleLike(track)}
-          />
-        ) : activePlaylist ? (
-          <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel p-6">
-            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
-                  Playlist
-                </p>
-                {editingPlaylist ? (
-                  <div className="mt-2 max-w-md space-y-2">
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      placeholder="Nome da playlist"
-                      className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-white outline-none focus:border-white/40"
-                    />
-                    <input
-                      type="text"
-                      value={editDescription}
-                      onChange={(e) => setEditDescription(e.target.value)}
-                      placeholder="Descrição (opcional)"
-                      className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-pale-slate outline-none focus:border-white/40"
-                    />
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleSavePlaylistDetails()}
-                        className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black"
-                      >
-                        <Check className="size-3.5" />
-                        Salvar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingPlaylist(false)}
-                        className="flex h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate"
-                      >
-                        <X className="size-3.5" />
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                      {activePlaylist.name}
-                    </h1>
-                    {activePlaylist.description && (
-                      <p className="mt-1 text-sm text-pale-slate">
-                        {activePlaylist.description}
-                      </p>
-                    )}
-                  </>
-                )}
-                <p className="mt-2 text-xs text-pale-slate">
-                  {activePlaylist.tracks.length}{' '}
-                  {activePlaylist.tracks.length === 1 ? 'faixa' : 'faixas'}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {activePlaylist.tracks.length > 0 && (
+                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      void playTrackItem(activePlaylist.tracks[0], activePlaylist.tracks)
-                    }
-                    className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+                    onClick={() => {
+                      setEditName(activePlaylist.name);
+                      setEditDescription(activePlaylist.description ?? '');
+                      setEditingPlaylist((prev) => !prev);
+                    }}
+                    className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
                   >
-                    <Play className="size-3.5 fill-black" />
-                    Tocar
+                    <Edit3 className="size-3.5" />
+                    Editar
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditName(activePlaylist.name);
-                    setEditDescription(activePlaylist.description ?? '');
-                    setEditingPlaylist((prev) => !prev);
-                  }}
-                  className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
-                >
-                  <Edit3 className="size-3.5" />
-                  Editar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteActivePlaylist()}
-                  className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:border-red-500/40 hover:text-red-200"
-                >
-                  <Trash2 className="size-3.5" />
-                  Excluir
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteActivePlaylist()}
+                    className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:border-red-500/40 hover:text-red-200"
+                  >
+                    <Trash2 className="size-3.5" />
+                    Excluir
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {activePlaylist.tracks.length === 0 ? (
-              <p className="py-12 text-center text-sm text-pale-slate">
-                Esta playlist ainda não tem faixas.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-1">
-                {activePlaylist.tracks.map((track, idx) => {
-                  const key = getTrackKey(track);
-                  const isCurrent = currentKey === key;
-                  return (
-                    <div
-                      key={key}
-                      className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
-                        isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void playTrackItem(track, activePlaylist.tracks)}
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+              {activePlaylist.tracks.length === 0 ? (
+                <p className="py-12 text-center text-sm text-pale-slate">
+                  Esta playlist ainda não tem faixas.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-1">
+                  {activePlaylist.tracks.map((track, idx) => {
+                    const key = getTrackKey(track);
+                    const isCurrent = currentKey === key;
+                    return (
+                      <div
+                        key={key}
+                        className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
+                          isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                        }`}
                       >
-                        <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
-                          {idx + 1}
-                        </span>
-                        <AlbumArt
-                          artworkUrl={track.artworkUrl}
-                          alt={track.title}
-                          className="size-10 rounded"
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-white">
-                            {track.title}
+                        <button
+                          type="button"
+                          onClick={() => void playTrackItem(track, activePlaylist.tracks)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
+                            {idx + 1}
                           </span>
-                          <span
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleOpenArtist(track.artist);
-                            }}
-                            className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
-                          >
-                            {track.artist}
+                          <AlbumArt
+                            artworkUrl={track.artworkUrl}
+                            alt={track.title}
+                            className="size-10 rounded"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-white">
+                              {track.title}
+                            </span>
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleOpenArtist(track.artist);
+                              }}
+                              className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
+                            >
+                              {track.artist}
+                            </span>
                           </span>
+                        </button>
+
+                        <span className="text-xs tabular-nums text-pale-slate">
+                          {formatTime(track.durationSeconds)}
                         </span>
-                      </button>
 
-                      <span className="text-xs tabular-nums text-pale-slate">
-                        {formatTime(track.durationSeconds)}
-                      </span>
-
-                      <button
-                        type="button"
-                        title="Mover para cima"
-                        disabled={idx === 0}
-                        onClick={() => void handleMovePlaylistTrack(idx, -1)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
-                      >
-                        <ArrowUp className="size-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Mover para baixo"
-                        disabled={idx === activePlaylist.tracks.length - 1}
-                        onClick={() => void handleMovePlaylistTrack(idx, 1)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
-                      >
-                        <ArrowDown className="size-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Adicionar à fila"
-                        onClick={() => handleQueueTrack(track, false)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
-                      >
-                        <ListPlus className="size-4" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Remover da playlist"
-                        onClick={() => void handleRemoveTrackFromPlaylist(track)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </main>
-        ) : (
-          <CatalogFeed
-            section={section}
-            searchQuery={searchQuery}
-            trendingTracks={trendingTracks}
-            recommendationShelves={recommendationShelves}
-            recommendedAlbums={recommendedAlbums}
-            searchOverview={searchOverview}
-            likedTracks={likedTracks}
-            historyTracks={historyTracks}
-            queueTracks={queue}
-            playlists={playlists}
-            currentTrackKey={currentKey}
-            isPlaying={isPlaying}
-            isLoading={isLoading}
-            error={error}
-            likedIds={likedIds}
-            onSelectSection={setSection}
-            onPlayTrack={(track, list) => void playTrackItem(track, list)}
-            onOpenAlbum={(album) => handleOpenAlbum(album, false)}
-            onPlayAlbum={(album) => handleOpenAlbum(album, true)}
-            onQueueTrack={handleQueueTrack}
-            onQueueShelf={handleQueueShelf}
-            onSelectArtist={(name) => void handleOpenArtist(name)}
-            onToggleLike={(track) => void handleToggleLike(track)}
-            onClearHistory={() => void handleClearHistory()}
-            onAddTrackToPlaylist={(playlistId, track) =>
-              void handleAddTrackToPlaylist(playlistId, track)
-            }
-            onQuickCreatePlaylistAndAdd={(name, track) =>
-              void handleQuickCreatePlaylistAndAdd(name, track)
-            }
-          />
-        )}
+                        <button
+                          type="button"
+                          title="Mover para cima"
+                          disabled={idx === 0}
+                          onClick={() => void handleMovePlaylistTrack(idx, -1)}
+                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                        >
+                          <ArrowUp className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Mover para baixo"
+                          disabled={idx === activePlaylist.tracks.length - 1}
+                          onClick={() => void handleMovePlaylistTrack(idx, 1)}
+                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                        >
+                          <ArrowDown className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Adicionar à fila"
+                          onClick={() => handleQueueTrack(track, false)}
+                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                        >
+                          <ListPlus className="size-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remover da playlist"
+                          onClick={() => void handleRemoveTrackFromPlaylist(track)}
+                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </main>
+          ) : (
+            <CatalogFeed
+              section={section}
+              searchQuery={searchQuery}
+              trendingTracks={trendingTracks}
+              recommendationShelves={recommendationShelves}
+              recommendedAlbums={recommendedAlbums}
+              searchOverview={searchOverview}
+              likedTracks={likedTracks}
+              historyTracks={historyTracks}
+              queueTracks={queue}
+              playlists={playlists}
+              currentTrackKey={currentKey}
+              isPlaying={isPlaying}
+              isLoading={isLoading}
+              error={error}
+              likedIds={likedIds}
+              onSelectSection={setSection}
+              onPlayTrack={(track, list) => void playTrackItem(track, list)}
+              onOpenAlbum={(album) => handleOpenAlbum(album, false)}
+              onPlayAlbum={(album) => handleOpenAlbum(album, true)}
+              onQueueTrack={handleQueueTrack}
+              onQueueShelf={handleQueueShelf}
+              onSelectArtist={(name) => void handleOpenArtist(name)}
+              onToggleLike={(track) => void handleToggleLike(track)}
+              onClearHistory={() => void handleClearHistory()}
+              onAddTrackToPlaylist={(playlistId, track) =>
+                void handleAddTrackToPlaylist(playlistId, track)
+              }
+              onQuickCreatePlaylistAndAdd={(name, track) =>
+                void handleQuickCreatePlaylistAndAdd(name, track)
+              }
+            />
+          )}
+        </div>
 
         {panel !== null && (
           <NowPlayingPanel
@@ -1385,36 +1435,38 @@ export function App() {
         )}
       </div>
 
-      <PlayerBar
-        track={currentTrack}
-        isPlaying={isPlaying}
-        currentTime={currentTime}
-        duration={duration}
-        shuffle={shuffle}
-        repeat={repeat}
-        isLiked={isCurrentLiked}
-        panel={panel}
-        volume={volume}
-        muted={muted}
-        onToggleLike={(track) => void handleToggleLike(track)}
-        onToggleShuffle={() => setShuffle((prev) => !prev)}
-        onPrev={handlePrev}
-        onTogglePlayPause={handleTogglePlayPause}
-        onNext={() => handleNext(false)}
-        onCycleRepeat={() =>
-          setRepeat((prev) =>
-            prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off',
-          )
-        }
-        onSeek={handleSeek}
-        onTogglePanel={handleTogglePanel}
-        onToggleSidebarPanel={handleToggleSidebarPanel}
-        onToggleMute={() => setMuted((prev) => !prev)}
-        onChangeVolume={(val) => {
-          setMuted(false);
-          setVolume(val);
-        }}
-      />
+      <div className="relative z-20">
+        <PlayerBar
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          shuffle={shuffle}
+          repeat={repeat}
+          isLiked={isCurrentLiked}
+          panel={panel}
+          volume={volume}
+          muted={muted}
+          onToggleLike={(track) => void handleToggleLike(track)}
+          onToggleShuffle={() => setShuffle((prev) => !prev)}
+          onPrev={handlePrev}
+          onTogglePlayPause={handleTogglePlayPause}
+          onNext={() => handleNext(false)}
+          onCycleRepeat={() =>
+            setRepeat((prev) =>
+              prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off',
+            )
+          }
+          onSeek={handleSeek}
+          onTogglePanel={handleTogglePanel}
+          onToggleSidebarPanel={handleToggleSidebarPanel}
+          onToggleMute={() => setMuted((prev) => !prev)}
+          onChangeVolume={(val) => {
+            setMuted(false);
+            setVolume(val);
+          }}
+        />
+      </div>
 
       <AuthModal
         open={authModalOpen}

@@ -82,6 +82,88 @@
   }
 }
 
+@keyframes ambient-drift-cyan {
+  0% {
+    transform: translate3d(-10%, -12%, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(22%, 10%, 0) scale(1.16);
+  }
+  66% {
+    transform: translate3d(8%, -16%, 0) scale(0.96);
+  }
+  100% {
+    transform: translate3d(-10%, -12%, 0) scale(1);
+  }
+}
+
+@keyframes ambient-drift-indigo {
+  0% {
+    transform: translate3d(8%, -10%, 0) scale(1.08);
+  }
+  45% {
+    transform: translate3d(-18%, 12%, 0) scale(0.96);
+  }
+  80% {
+    transform: translate3d(14%, -8%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(8%, -10%, 0) scale(1.08);
+  }
+}
+
+@keyframes ambient-drift-amber {
+  0% {
+    transform: translate3d(-8%, -8%, 0) scale(1.04);
+  }
+  35% {
+    transform: translate3d(18%, 10%, 0) scale(1.14);
+  }
+  70% {
+    transform: translate3d(-14%, -10%, 0) scale(0.98);
+  }
+  100% {
+    transform: translate3d(-8%, -8%, 0) scale(1.04);
+  }
+}
+
+@keyframes ambient-drift-rose {
+  0% {
+    transform: translate3d(12%, -10%, 0) scale(1.1);
+  }
+  40% {
+    transform: translate3d(-20%, 12%, 0) scale(0.96);
+  }
+  75% {
+    transform: translate3d(16%, -14%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(12%, -10%, 0) scale(1.1);
+  }
+}
+
+@keyframes ambient-drift-magenta {
+  0% {
+    transform: translate3d(-10%, -8%, 0) scale(1.05);
+  }
+  50% {
+    transform: translate3d(18%, 10%, 0) scale(1.14);
+  }
+  100% {
+    transform: translate3d(-10%, -8%, 0) scale(1.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-blob-cyan,
+  .ambient-blob-indigo,
+  .ambient-blob-amber,
+  .ambient-blob-rose,
+  .ambient-blob-magenta {
+    animation: none !important;
+  }
+}
+
 @layer components {
   /* Vidro sutil: tinta translúcida discreta + borda fina de 1px. */
   .glass {
@@ -92,9 +174,34 @@
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
   }
 
-  /* Superfície limpa sem gradiente colorido. */
+  /* Área central sem borda e integrada ao fundo. */
   .catalog-panel-gradient {
-    background: var(--color-panel);
+  background: transparent;
+}
+
+  .ambient-blob-cyan {
+    animation: ambient-drift-cyan 16s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .ambient-blob-indigo {
+    animation: ambient-drift-indigo 20s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .ambient-blob-amber {
+    animation: ambient-drift-amber 24s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .ambient-blob-rose {
+    animation: ambient-drift-rose 22s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .ambient-blob-magenta {
+    animation: ambient-drift-magenta 26s ease-in-out infinite;
+    will-change: transform;
   }
 
   .eq-bar-live {
