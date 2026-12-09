@@ -38,17 +38,17 @@ function ArtistSkeletonSections() {
           {Array.from({ length: 5 }).map((_, idx) => (
             <div
               key={idx}
-              className="flex items-center justify-between gap-3 rounded-lg p-2"
+              className="liquid-glass-track-row flex items-center justify-between gap-3 rounded-xl p-2"
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="h-3 w-5 animate-pulse rounded bg-surface/60" />
-                <div className="size-10 shrink-0 animate-pulse rounded bg-surface/80" />
+                <div className="h-3 w-5 animate-pulse rounded bg-white/10" />
+                <div className="size-10 shrink-0 animate-pulse rounded bg-white/15" />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-surface/80" />
-                  <div className="h-3 w-1/4 animate-pulse rounded bg-surface/60" />
+                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/15" />
+                  <div className="h-3 w-1/4 animate-pulse rounded bg-white/10" />
                 </div>
               </div>
-              <div className="h-3 w-10 animate-pulse rounded bg-surface/60" />
+              <div className="h-3 w-10 animate-pulse rounded bg-white/10" />
             </div>
           ))}
         </div>
@@ -199,7 +199,7 @@ export function ArtistPage({
             <button
               type="button"
               onClick={onBack}
-              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-surface"
+              className="liquid-glass-btn flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-white"
             >
               <X className="size-3.5" />
               Voltar
@@ -232,7 +232,7 @@ export function ArtistPage({
                   <button
                     type="button"
                     onClick={() => onPlayTrack(allArtistTracks[0], allArtistTracks)}
-                    className="flex h-9 items-center gap-2 rounded-full border border-white/20 bg-black/70 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-surface"
+                    className="liquid-glass-btn flex h-9 items-center gap-2 rounded-full px-4 text-xs font-semibold text-white"
                   >
                     <Radio className="size-3.5" />
                     Mix
@@ -251,7 +251,7 @@ export function ArtistPage({
           {profile.topTracks.length > 0 && (
             <section className="space-y-2">
               <h2 className="text-xl font-bold tracking-tight text-white">Só as tops</h2>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {profile.topTracks.map((track, idx) => {
                   const key = getTrackKey(track);
                   const isCurrent = currentTrackKey === key;
@@ -259,8 +259,8 @@ export function ArtistPage({
                   return (
                     <div
                       key={key}
-                      className={`flex items-center justify-between gap-3 rounded-lg p-2 transition-colors ${
-                        isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                      className={`liquid-glass-track-row flex items-center justify-between gap-3 rounded-xl p-2 ${
+                        isCurrent ? 'border-white/35 bg-white/15' : ''
                       }`}
                     >
                       <button
@@ -268,7 +268,7 @@ export function ArtistPage({
                         onClick={() => onPlayTrack(track, profile.topTracks)}
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
-                        <span className="w-5 text-center text-xs tabular-nums text-pale-slate">
+                        <span className="w-5 text-center text-xs tabular-nums text-white/75">
                           {isCurrent && isPlaying ? '▶' : idx + 1}
                         </span>
                         <AlbumArt
@@ -280,14 +280,14 @@ export function ArtistPage({
                           <span className="block truncate text-sm font-medium text-white">
                             {track.title}
                           </span>
-                          <span className="block truncate text-xs text-pale-slate">
+                          <span className="block truncate text-xs text-white/70">
                             {track.artist}
                             {track.album ? ` · ${track.album}` : ''}
                           </span>
                         </span>
                       </button>
 
-                      <span className="hidden text-xs tabular-nums text-pale-slate sm:inline">
+                      <span className="hidden text-xs tabular-nums text-white/70 sm:inline">
                         {formatTime(track.durationSeconds)}
                       </span>
 
@@ -295,7 +295,7 @@ export function ArtistPage({
                         type="button"
                         title="Adicionar à fila"
                         onClick={() => onQueueTrack(track, false)}
-                        className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                        className="rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
                       >
                         <ListPlus className="size-4" />
                       </button>
@@ -304,8 +304,8 @@ export function ArtistPage({
                         type="button"
                         title={isLiked ? 'Descurtir' : 'Curtir'}
                         onClick={() => onToggleLike(track)}
-                        className={`rounded-md p-1.5 transition-colors hover:bg-gunmetal ${
-                          isLiked ? 'text-white' : 'text-pale-slate hover:text-white'
+                        className={`rounded-md p-1.5 transition-colors hover:bg-white/10 ${
+                          isLiked ? 'text-white' : 'text-white/75 hover:text-white'
                         }`}
                       >
                         <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
@@ -342,7 +342,7 @@ export function ArtistPage({
                           e.stopPropagation();
                           onPlayAlbum(album);
                         }}
-                        className="absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full bg-black/85 text-white opacity-0 shadow-xl backdrop-blur-sm transition-opacity hover:bg-black group-hover:opacity-100"
+                        className="liquid-glass-btn absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full text-white opacity-0 group-hover:opacity-100"
                       >
                         <Play className="size-4 fill-white" />
                       </button>

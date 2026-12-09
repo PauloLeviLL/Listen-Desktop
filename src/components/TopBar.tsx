@@ -1,19 +1,18 @@
-import type { RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Bell,
-  ChevronLeft,
-  ChevronRight,
   Compass,
   Home,
+  LogIn,
   LogOut,
   Search,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { IconButton } from './IconButton.tsx';
 import type { AuthUser } from '../services/listenApi.ts';
 
-interface TopBarProps {
+export interface TopBarProps {
   searchQuery: string;
   searchInputRef: RefObject<HTMLInputElement | null>;
   currentUser: AuthUser | null;
@@ -22,14 +21,6 @@ interface TopBarProps {
   onHomeClick: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
-}
-
-function getInitials(displayName?: string | null, email?: string | null): string {
-  const source = (displayName ?? '').trim() || (email ?? '').trim();
-  const parts = source.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'U';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function TopBar({
@@ -42,114 +33,189 @@ export function TopBar({
   onOpenAuth,
   onLogout,
 }: TopBarProps) {
-  const labelText =
-    (currentUser?.displayName ?? '').trim() || (currentUser?.email ?? '').trim();
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [infoPopover, setInfoPopover] = useState<'notifications' | 'friends' | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setAccountMenuOpen(false);
+        setInfoPopover(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  const initials = currentUser
+    ? (currentUser.displayName || currentUser.email || 'U')
+        .trim()
+        .slice(0, 2)
+        .toUpperCase()
+    : null;
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 bg-transparent px-4">
-      <div className="flex min-w-44 items-center gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-7 place-items-center rounded-full border border-line bg-surface">
-            <span className="size-2 rounded-full bg-white" />
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={onHomeClick}
+          className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-opacity hover:opacity-90"
+        >
+          <span className="flex size-7 items-center justify-center rounded-md bg-white text-xs font-black text-black">
+            L
           </span>
-          <span className="text-[15px] font-semibold tracking-tight">Listen</span>
-        </div>
-        <div className="ml-2 flex items-center gap-1">
-          <IconButton label="Voltar" className="bg-surface hover:bg-gunmetal">
-            <ChevronLeft className="size-4" />
-          </IconButton>
-          <IconButton label="Avançar" disabled className="bg-surface">
-            <ChevronRight className="size-4" />
-          </IconButton>
+          <span className="hidden text-sm font-bold tracking-tight text-white sm:inline">
+            Listen
+          </span>
+        </button>
+
+        <div className="hidden items-center gap-1 sm:flex">
+          <button
+            type="button"
+            title="Voltar"
+            onClick={() => window.history.back()}
+            className="flex size-8 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            title="Avançar"
+            onClick={() => window.history.forward()}
+            className="flex size-8 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
+          >
+            ›
+          </button>
         </div>
       </div>
 
-      <div className="flex max-w-xl flex-1 items-center gap-2">
-        <IconButton
-          label="Início"
-          size="md"
-          className="border border-line bg-surface text-white hover:bg-gunmetal"
+      <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5 max-w-xl">
+        <button
+          type="button"
+          title="Início"
           onClick={onHomeClick}
+          className="liquid-glass-pill flex size-10 shrink-0 items-center justify-center rounded-full text-white"
         >
-          <Home className="size-5" />
-        </IconButton>
+          <Home className="size-4" />
+        </button>
 
-        <label className="flex h-10 flex-1 items-center gap-2.5 rounded-full border border-line bg-surface px-3.5 text-[13px] transition-colors focus-within:border-white/25">
-          <Search className="size-4 shrink-0 text-pale-slate" />
+        <div className="liquid-glass-pill flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full px-3.5 focus-within:border-white/45">
+          <Search className="size-4 shrink-0 text-white/85" />
           <input
             ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                onClearSearch();
-                e.currentTarget.blur();
-              }
-            }}
             placeholder="O que você quer ouvir?"
-            aria-label="O que você quer ouvir?"
-            className="min-w-0 flex-1 bg-transparent text-white outline-none placeholder:text-pale-slate/75"
+            className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder-white/60 outline-none"
           />
           {searchQuery ? (
             <button
               type="button"
-              aria-label="Limpar busca"
+              title="Limpar busca"
               onClick={onClearSearch}
-              className="text-pale-slate hover:text-white"
+              className="rounded-full p-0.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
             >
-              <X className="size-4" />
+              <X className="size-3.5" />
             </button>
           ) : (
-            <span className="hidden items-center gap-2 sm:flex">
-              <kbd className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] text-pale-slate">
-                Ctrl K
-              </kbd>
-              <Compass className="size-4 text-pale-slate" />
-            </span>
+            <kbd className="hidden rounded border border-white/15 bg-black/35 px-1.5 py-0.5 text-[10px] font-medium text-white/75 md:inline">
+              Ctrl K
+            </kbd>
           )}
-        </label>
+          <button
+            type="button"
+            title="Explorar"
+            onClick={() => searchInputRef.current?.focus()}
+            className="flex size-6 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Compass className="size-3.5" />
+          </button>
+        </div>
       </div>
 
-      <div className="flex min-w-44 items-center justify-end gap-1.5">
-        <IconButton label="Notificações" className="hover:bg-surface">
+      <div ref={menuRef} className="relative flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          title="Notificações"
+          onClick={() =>
+            setInfoPopover((prev) => (prev === 'notifications' ? null : 'notifications'))
+          }
+          className="flex size-9 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
+        >
           <Bell className="size-4" />
-        </IconButton>
-        <IconButton label="Atividade de amigos" className="hover:bg-surface">
+        </button>
+
+        <button
+          type="button"
+          title="Atividade de amigos"
+          onClick={() => setInfoPopover((prev) => (prev === 'friends' ? null : 'friends'))}
+          className="flex size-9 items-center justify-center rounded-full text-pale-slate transition-colors hover:bg-surface hover:text-white"
+        >
           <Users className="size-4" />
-        </IconButton>
+        </button>
+
+        {infoPopover && (
+          <div className="absolute right-0 top-11 z-40 w-64 rounded-xl border border-line bg-surface p-3 text-xs shadow-xl">
+            <p className="font-semibold text-white">
+              {infoPopover === 'notifications' ? 'Notificações' : 'Atividade de amigos'}
+            </p>
+            <p className="mt-1 text-pale-slate">
+              {infoPopover === 'notifications'
+                ? 'Nenhuma novidade nova no momento.'
+                : 'Nenhuma atividade recente dos seus amigos.'}
+            </p>
+          </div>
+        )}
 
         {currentUser ? (
-          <div className="ml-1 flex items-center gap-1.5">
-            <div
-              title={
-                currentUser.email ? `${labelText} (${currentUser.email})` : labelText
-              }
-              className="flex h-8 items-center gap-2 rounded-full border border-line bg-surface pl-1 pr-2.5 text-xs text-white"
+          <>
+            <button
+              type="button"
+              onClick={() => setAccountMenuOpen((prev) => !prev)}
+              className="flex h-9 items-center gap-2 rounded-full border border-line bg-surface pl-1.5 pr-3 text-xs font-medium text-white transition-colors hover:bg-gunmetal"
             >
-              <span className="grid size-6 place-items-center rounded-full bg-gunmetal text-[10px] font-semibold tracking-wider text-white">
-                {getInitials(currentUser.displayName, currentUser.email)}
+              <span className="flex size-6 items-center justify-center rounded-full bg-white text-[10px] font-bold text-black">
+                {initials}
               </span>
-              <span className="hidden max-w-28 truncate font-medium md:inline">
-                {labelText}
+              <span className="hidden max-w-28 truncate md:inline">
+                {currentUser.displayName || currentUser.email}
               </span>
-            </div>
+            </button>
 
-            <IconButton
-              label="Sair da conta"
-              onClick={onLogout}
-              className="border border-line bg-surface text-pale-slate hover:bg-gunmetal hover:text-white"
-            >
-              <LogOut className="size-3.5" />
-            </IconButton>
-          </div>
+            {accountMenuOpen && (
+              <div className="absolute right-0 top-11 z-40 w-56 rounded-xl border border-line bg-surface p-2 shadow-xl">
+                <div className="border-b border-line px-2.5 py-2">
+                  <p className="truncate text-xs font-semibold text-white">
+                    {currentUser.displayName || 'Conta Listen'}
+                  </p>
+                  <p className="truncate text-[11px] text-pale-slate">{currentUser.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                >
+                  <LogOut className="size-3.5" />
+                  Sair da conta
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <button
             type="button"
             onClick={onOpenAuth}
-            className="ml-1 h-8 rounded-full bg-white px-3.5 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+            className="flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
           >
+            <LogIn className="size-3.5" />
             Entrar
+            <UserPlus className="hidden size-3.5 sm:inline" />
           </button>
         )}
       </div>
