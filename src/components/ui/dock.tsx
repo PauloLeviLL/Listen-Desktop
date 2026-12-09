@@ -24,7 +24,7 @@ import {
 const DOCK_HEIGHT = 96;
 const DEFAULT_MAGNIFICATION = 64;
 const DEFAULT_DISTANCE = 140;
-const DEFAULT_PANEL_HEIGHT = 52;
+const DEFAULT_PANEL_HEIGHT = 56;
 
 type DockProps = {
   children: React.ReactNode;
@@ -102,7 +102,7 @@ function Dock({
         height,
         scrollbarWidth: 'none',
       }}
-      className="mx-2 flex max-w-full items-end overflow-x-auto"
+      className="mx-2 flex max-w-full items-center overflow-x-auto"
     >
       <motion.div
         onMouseMove={({ pageX }) => {
@@ -113,7 +113,7 @@ function Dock({
           isHovered.set(0);
           mouseX.set(Infinity);
         }}
-        className={`mx-auto flex w-fit items-end gap-2.5 rounded-2xl border border-white/10 bg-surface/95 px-3.5 shadow-2xl backdrop-blur-md ${className ?? ''}`}
+        className={`mx-auto flex w-fit items-center gap-2.5 rounded-2xl border border-white/10 bg-surface/95 px-3.5 shadow-2xl backdrop-blur-md ${className ?? ''}`}
         style={{ height: panelHeight }}
         role="toolbar"
         aria-label="Biblioteca dock"
@@ -138,32 +138,32 @@ function DockItem({ children, className, onClick, title }: DockItemProps) {
     return val - domRect.x - domRect.width / 2;
   });
 
-  const widthTransform = useTransform(
+  const sizeTransform = useTransform(
     mouseDistance,
     [-distance, 0, distance],
-    [38, magnification, 38],
+    [40, magnification, 40],
   );
 
-  const width = useSpring(widthTransform, spring);
+  const size = useSpring(sizeTransform, spring);
 
   return (
     <motion.div
       ref={ref}
-      style={{ width }}
+      style={{ width: size, height: size }}
       onHoverStart={() => isHovered.set(1)}
       onHoverEnd={() => isHovered.set(0)}
       onFocus={() => isHovered.set(1)}
       onBlur={() => isHovered.set(0)}
       onClick={onClick}
       title={title}
-      className={`relative inline-flex cursor-pointer items-center justify-center ${className ?? ''}`}
+      className={`relative inline-flex shrink-0 cursor-pointer items-center justify-center self-center ${className ?? ''}`}
       tabIndex={0}
       role="button"
     >
       {Children.map(children, (child) =>
         isValidElement(child)
           ? cloneElement(child as React.ReactElement<Record<string, unknown>>, {
-              width,
+              width: size,
               isHovered,
             })
           : child,
@@ -208,13 +208,13 @@ function DockLabel({ children, className, ...rest }: DockLabelProps) {
 function DockIcon({ children, className, ...rest }: DockIconProps) {
   const restProps = rest as Record<string, unknown>;
   const width = restProps['width'] as MotionValue<number> | undefined;
-  const fallbackWidth = useMotionValue(38);
+  const fallbackWidth = useMotionValue(40);
 
-  const widthTransform = useTransform(width ?? fallbackWidth, (val) => val * 0.52);
+  const iconSize = useTransform(width ?? fallbackWidth, (val) => Math.round(val * 0.5));
 
   return (
     <motion.div
-      style={{ width: widthTransform }}
+      style={{ width: iconSize, height: iconSize }}
       className={`flex items-center justify-center ${className ?? ''}`}
     >
       {children}

@@ -1484,6 +1484,33 @@ export function App() {
               </div>
             </div>
           )}
+
+          <LibraryDock
+            expanded={libraryOpen}
+            likedTracks={likedTracks}
+            trendingTracks={trendingTracks}
+            localTracks={localTracks}
+            playlists={playlists}
+            selectedPlaylistId={activePlaylist?.id ?? null}
+            activeFilter={sidebarFilter}
+            currentTrackKey={currentKey}
+            isPlaying={isPlaying}
+            onToggleExpanded={setLibraryOpen}
+            onSelectFilter={handleSelectFilter}
+            onOpenLikesTab={() => {
+              artistRequestIdRef.current += 1;
+              setIsArtistLoading(false);
+              setActiveAlbum(null);
+              setActiveArtist(null);
+              setActivePlaylist(null);
+              setSection('Curtidas');
+            }}
+            onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
+            onCreatePlaylist={handleCreatePlaylist}
+            onFocusSearch={() => searchInputRef.current?.focus()}
+            onImportLocalFiles={handleImportLocalFiles}
+            onPlayTrack={(track, list) => void playTrackItem(track, list)}
+          />
         </div>
 
         {panel !== null && (
@@ -1506,33 +1533,6 @@ export function App() {
           />
         )}
       </div>
-
-      <LibraryDock
-        expanded={libraryOpen}
-        likedTracks={likedTracks}
-        trendingTracks={trendingTracks}
-        localTracks={localTracks}
-        playlists={playlists}
-        selectedPlaylistId={activePlaylist?.id ?? null}
-        activeFilter={sidebarFilter}
-        currentTrackKey={currentKey}
-        isPlaying={isPlaying}
-        onToggleExpanded={setLibraryOpen}
-        onSelectFilter={handleSelectFilter}
-        onOpenLikesTab={() => {
-          artistRequestIdRef.current += 1;
-          setIsArtistLoading(false);
-          setActiveAlbum(null);
-          setActiveArtist(null);
-          setActivePlaylist(null);
-          setSection('Curtidas');
-        }}
-        onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
-        onCreatePlaylist={handleCreatePlaylist}
-        onFocusSearch={() => searchInputRef.current?.focus()}
-        onImportLocalFiles={handleImportLocalFiles}
-        onPlayTrack={(track, list) => void playTrackItem(track, list)}
-      />
 
       <div className="relative z-20">
         <PlayerBar
