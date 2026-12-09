@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Heart, ListPlus, Play, Radio, Shuffle, X } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
@@ -8,11 +9,15 @@ import {
   type RecommendedAlbum,
 } from '../services/listenApi.ts';
 
+const MIN_BANNER_WIDTH = 500;
+const MIN_BANNER_ASPECT_RATIO = 1.0;
+
 export interface ArtistPageProps {
   profile: ArtistProfile;
   currentTrackKey: string | null;
   isPlaying: boolean;
   likedIds: Set<string>;
+  bannerPosition?: string;
   onBack: () => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
   onShufflePlay: (tracks: readonly CatalogTrack[]) => void;
@@ -28,6 +33,7 @@ export function ArtistPage({
   currentTrackKey,
   isPlaying,
   likedIds,
+  bannerPosition = '50% 45%',
   onBack,
   onPlayTrack,
   onShufflePlay,
@@ -37,86 +43,148 @@ export function ArtistPage({
   onQueueTrack,
   onToggleLike,
 }: ArtistPageProps) {
+  const [blockedUrls, setBlockedUrls] = useState<Set<string>>(() => new Set());
+
+  const rawBannerUrl = profile.bannerUrl?.trim() ?? '';
+  const rawAvatarUrl = profile.avatarUrl?.trim() ?? '';
+
+  const candidateBannerUrl = rawBannerUrl && !blockedUrls.has(rawBannerUrl) ? rawBannerUrl : '';
+  const fallbackImageUrl = rawAvatarUrl && !blockedUrls.has(rawAvatarUrl) ? rawAvatarUrl : '';
+
+  const [lastBannerUrl, setLastBannerUrl] = useState<string>(candidateBannerUrl);
+  const [bannerStatus, setBannerStatus] = useState<'loading' | 'valid' | 'fallback'>(
+    candidateBannerUrl ? 'loading' : 'fallback'
+  );
+
+  if (candidateBannerUrl !== lastBannerUrl) {
+    setLastBannerUrl(candidateBannerUrl);
+    setBannerStatus(candidateBannerUrl ? 'loading' : 'fallback');
+  }
+
   const allArtistTracks = [
     ...profile.topTracks,
     ...profile.singles,
     ...profile.albums.flatMap((a) => a.tracks),
   ];
 
-  const heroImage = profile.bannerUrl || profile.avatarUrl;
+  const markUrlBlocked = (url: string) => {
+    if (!url) return;
+    setBlockedUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  };
+
+  const hasPanoramicBanner = Boolean(candidateBannerUrl) && bannerStatus === 'valid';
 
   return (
-    <main className="min-w-0 flex-1 overflow-y-auto rounded-xl border border-line bg-panel">
-      <div className="relative overflow-hidden border-b border-line bg-surface">
-        {heroImage && (
+    <main className="min-w-0 flex-1 overflow-y-auto bg-canvas">
+      <div className="relative h-112 w-full overflow-hidden bg-black sm:h-152">
+        {candidateBannerUrl && bannerStatus !== 'fallback' && (
           <img
-            src={heroImage}
+            key={candidateBannerUrl}
+            src={candidateBannerUrl}
             alt={profile.name}
             loading="eager"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none';
+            referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              const { naturalWidth, naturalHeight } = e.currentTarget;
+              if (naturalWidth <= 0 || naturalHeight <= 0) {
+                markUrlBlocked(candidateBannerUrl);
+                setBannerStatus('fallback');
+                return;
+              }
+              const aspectRatio = naturalWidth / naturalHeight;
+              if (naturalWidth < MIN_BANNER_WIDTH || aspectRatio < MIN_BANNER_ASPECT_RATIO) {
+                setBannerStatus('fallback');
+                return;
+              }
+              setBannerStatus('valid');
             }}
-            className="absolute inset-0 size-full object-cover object-center opacity-45"
+            onError={() => {
+              markUrlBlocked(candidateBannerUrl);
+              setBannerStatus('fallback');
+            }}
+            style={{ objectPosition: bannerPosition }}
+            className={`absolute inset-0 size-full object-cover transition-opacity duration-300 ${
+              hasPanoramicBanner ? 'opacity-90' : 'opacity-0'
+            }`}
           />
         )}
-        <div className="absolute inset-0 bg-linear-to-t from-panel via-panel/65 to-black/30" />
 
-        <div className="relative flex flex-col justify-between gap-6 p-6 pt-8 sm:pt-14">
+        {!hasPanoramicBanner && fallbackImageUrl && (
+          <img
+            key={fallbackImageUrl}
+            src={fallbackImageUrl}
+            alt={profile.name}
+            referrerPolicy="no-referrer"
+            style={{ objectPosition: bannerPosition }}
+            onError={() => {
+              markUrlBlocked(fallbackImageUrl);
+            }}
+            className="absolute inset-0 size-full object-cover opacity-75"
+          />
+        )}
+
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(0, 0, 0, 0.25) 0%, rgba(0, 0, 0, 0.2) 48%, rgba(0, 0, 0, 0.82) 84%, #000000 100%)',
+          }}
+        />
+
+        <div className="relative flex h-full flex-col justify-between p-5 sm:p-8">
           <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="size-20 shrink-0 overflow-hidden rounded-full border border-white/15 bg-surface shadow-xl sm:size-24">
-                <AlbumArt
-                  artworkUrl={profile.avatarUrl}
-                  alt={profile.name}
-                  className="size-full rounded-full"
-                />
-              </div>
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
-                  {profile.subtitle}
-                </p>
-                <h1 className="mt-1 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-                  {profile.name}
-                </h1>
-              </div>
-            </div>
+            <span className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+              {profile.subtitle}
+            </span>
 
             <button
               type="button"
               onClick={onBack}
-              className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-black/70 px-3.5 text-xs font-medium text-pale-slate backdrop-blur-md transition-colors hover:text-white"
+              className="flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-surface"
             >
               <X className="size-3.5" />
               Voltar
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {profile.topTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onShufflePlay(profile.topTracks)}
-                className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
-              >
-                <Shuffle className="size-3.5" />
-                Aleatório
-              </button>
-            )}
-            {allArtistTracks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onPlayTrack(allArtistTracks[0], allArtistTracks)}
-                className="flex h-9 items-center gap-2 rounded-full border border-white/20 bg-black/65 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-surface"
-              >
-                <Radio className="size-3.5" />
-                Mix
-              </button>
-            )}
+          <div className="space-y-4">
+            <h1 className="text-3xl font-bold tracking-tight text-white sm:text-5xl">
+              {profile.name}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {profile.topTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onShufflePlay(profile.topTracks)}
+                  className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
+                >
+                  <Shuffle className="size-3.5" />
+                  Aleatório
+                </button>
+              )}
+              {allArtistTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onPlayTrack(allArtistTracks[0], allArtistTracks)}
+                  className="flex h-9 items-center gap-2 rounded-full border border-white/20 bg-black/70 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-surface"
+                >
+                  <Radio className="size-3.5" />
+                  Mix
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="space-y-10 p-6">
+      <div className="space-y-10 bg-canvas p-5 sm:p-8">
         {profile.topTracks.length > 0 && (
           <section className="space-y-2">
             <h2 className="text-xl font-bold tracking-tight text-white">Só as tops</h2>
