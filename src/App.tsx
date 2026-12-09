@@ -67,12 +67,27 @@ const EMPTY_OVERVIEW: CatalogSearchOverview = {
   tracks: [],
 };
 
+function createLoadingArtistProfile(name: string, avatarUrl = ''): ArtistProfile {
+  return {
+    name,
+    subtitle: 'Artista',
+    bannerUrl: '',
+    avatarUrl,
+    topTracks: [],
+    albums: [],
+    singles: [],
+    libraryTracks: [],
+    relatedArtists: [],
+  };
+}
+
 export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
   const reportedCompletionKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef(0);
+  const artistRequestIdRef = useRef(0);
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -82,6 +97,7 @@ export function App() {
   const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
   const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
   const [activeArtist, setActiveArtist] = useState<ArtistProfile | null>(null);
+  const [isArtistLoading, setIsArtistLoading] = useState(false);
   const [searchOverview, setSearchOverview] = useState<CatalogSearchOverview>(EMPTY_OVERVIEW);
   const [searchTracksLoading, setSearchTracksLoading] = useState(false);
   const [searchAlbumsLoading, setSearchAlbumsLoading] = useState(false);
@@ -195,6 +211,7 @@ export function App() {
             setRecommendedAlbums([]);
             setActiveAlbum(null);
             setActiveArtist(null);
+            setIsArtistLoading(false);
             setActivePlaylist(null);
           }
         }
@@ -416,6 +433,8 @@ export function App() {
   const handleOpenAlbum = useCallback(
     (album: RecommendedAlbum, autoplayFirst = false) => {
       const albumTracks = Array.isArray(album.tracks) ? album.tracks : [];
+      artistRequestIdRef.current += 1;
+      setIsArtistLoading(false);
       setActiveArtist(null);
       setActivePlaylist(null);
       setEditingPlaylist(false);
@@ -436,27 +455,40 @@ export function App() {
     [notify, playTrackItem],
   );
 
-  const handleOpenArtist = useCallback(async (artistName: string) => {
-    const clean = artistName.trim();
-    if (!clean || clean === 'Arquivo Local') return;
+  const handleOpenArtist = useCallback(
+    async (artistName: string) => {
+      const clean = artistName.trim();
+      if (!clean || clean === 'Arquivo Local') return;
 
-    setIsLoading(true);
-    setError(null);
-    setActiveAlbum(null);
-    setActivePlaylist(null);
-    setEditingPlaylist(false);
-    setSearchQuery('');
-    setSearchOverview(EMPTY_OVERVIEW);
+      const requestId = ++artistRequestIdRef.current;
+      const matchedArtistCard = searchOverview.artists.find(
+        (a) => a.name.toLowerCase() === clean.toLowerCase(),
+      );
 
-    try {
-      const profile = await getArtistProfile(clean);
-      setActiveArtist(profile);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao abrir página do artista');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+      setError(null);
+      setActiveAlbum(null);
+      setActivePlaylist(null);
+      setEditingPlaylist(false);
+      setSearchQuery('');
+      setSearchOverview(EMPTY_OVERVIEW);
+      setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? ''));
+      setIsArtistLoading(true);
+
+      try {
+        const profile = await getArtistProfile(clean);
+        if (requestId !== artistRequestIdRef.current) return;
+        setActiveArtist(profile);
+      } catch (err) {
+        if (requestId !== artistRequestIdRef.current) return;
+        setError(err instanceof Error ? err.message : 'Erro ao abrir página do artista');
+      } finally {
+        if (requestId === artistRequestIdRef.current) {
+          setIsArtistLoading(false);
+        }
+      }
+    },
+    [searchOverview.artists],
+  );
 
   const handleShufflePlay = useCallback(
     (tracks: readonly CatalogTrack[]) => {
@@ -693,9 +725,11 @@ export function App() {
 
   const handleSearchChange = useCallback((value: string) => {
     searchRequestIdRef.current += 1;
+    artistRequestIdRef.current += 1;
     setSearchQuery(value);
     setActiveAlbum(null);
     setActiveArtist(null);
+    setIsArtistLoading(false);
     setActivePlaylist(null);
     setEditingPlaylist(false);
     if (value.trim().length < 2) {
@@ -735,6 +769,7 @@ export function App() {
     setRecommendedAlbums([]);
     setActiveAlbum(null);
     setActiveArtist(null);
+    setIsArtistLoading(false);
     setActivePlaylist(null);
     setEditingPlaylist(false);
   }, []);
@@ -793,6 +828,8 @@ export function App() {
 
   const handleSelectFilter = useCallback(
     (filter: SidebarFilter | null) => {
+      artistRequestIdRef.current += 1;
+      setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
       setActivePlaylist(null);
@@ -815,6 +852,8 @@ export function App() {
       const created = await createPlaylist(name, description);
       setPlaylists((prev) => [created, ...prev]);
       const detail = await getPlaylistDetail(created.id);
+      artistRequestIdRef.current += 1;
+      setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
       setActivePlaylist(detail);
@@ -832,6 +871,8 @@ export function App() {
       }
       setIsLoading(true);
       setError(null);
+      artistRequestIdRef.current += 1;
+      setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
       setEditingPlaylist(false);
@@ -967,6 +1008,8 @@ export function App() {
       if (imported.length === 0) return;
 
       setLocalTracks((prev) => [...imported, ...prev]);
+      artistRequestIdRef.current += 1;
+      setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
       setActivePlaylist(null);
@@ -1016,15 +1059,18 @@ export function App() {
           onSearchChange={handleSearchChange}
           onClearSearch={() => {
             searchRequestIdRef.current += 1;
+            artistRequestIdRef.current += 1;
             setSearchQuery('');
             setSearchOverview(EMPTY_OVERVIEW);
             setSearchTracksLoading(false);
             setSearchAlbumsLoading(false);
             setSearchArtistsLoading(false);
+            setIsArtistLoading(false);
             setIsLoading(false);
           }}
           onHomeClick={() => {
             searchRequestIdRef.current += 1;
+            artistRequestIdRef.current += 1;
             setSearchQuery('');
             setSearchOverview(EMPTY_OVERVIEW);
             setSearchTracksLoading(false);
@@ -1032,6 +1078,7 @@ export function App() {
             setSearchArtistsLoading(false);
             setActiveAlbum(null);
             setActiveArtist(null);
+            setIsArtistLoading(false);
             setActivePlaylist(null);
             setEditingPlaylist(false);
             setIsLoading(false);
@@ -1056,6 +1103,8 @@ export function App() {
           onToggleExpanded={setSidebarExpanded}
           onSelectFilter={handleSelectFilter}
           onOpenLikesTab={() => {
+            artistRequestIdRef.current += 1;
+            setIsArtistLoading(false);
             setActiveAlbum(null);
             setActiveArtist(null);
             setActivePlaylist(null);
@@ -1068,50 +1117,54 @@ export function App() {
           onPlayTrack={(track, list) => void playTrackItem(track, list)}
         />
 
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div
+          className={`relative flex min-w-0 flex-1 flex-col ${
+            activeArtist ? '-mt-14' : ''
+          }`}
+        >
           {isCatalogHome && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -top-14 z-0 h-136"
+            >
               <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 -top-14 z-0 h-136"
-              >
-                <div
-                  className="ambient-blob-cyan absolute -left-16 -top-24 h-128 w-xl rounded-full opacity-[0.55] blur-3xl"
-                  style={{
-                    background: 'radial-gradient(circle, #29a8d4 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  className="ambient-blob-indigo absolute left-[18%] -top-28 h-120 w-lg rounded-full opacity-[0.52] blur-3xl"
-                  style={{
-                    background: 'radial-gradient(circle, #3b4ec9 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  className="ambient-blob-amber left-1/2 -translate-x-1/2 absolute -top-20 h-112 w-md rounded-full opacity-[0.42] blur-3xl"
-                  style={{
-                    background: 'radial-gradient(circle, #e6cf7a 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  className="ambient-blob-magenta absolute right-[18%] -top-24 h-120 w-lg rounded-full opacity-[0.50] blur-3xl"
-                  style={{
-                    background: 'radial-gradient(circle, #8f2968 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  className="ambient-blob-rose absolute -right-16 -top-24 h-128 w-xl rounded-full opacity-[0.58] blur-3xl"
-                  style={{
-                    background: 'radial-gradient(circle, #c7387d 0%, transparent 72%)',
-                  }}
-                />
-                <div
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-56"
-                  style={{
-                    background: 'linear-gradient(to bottom, transparent 0%, #000000 100%)',
-                  }}
-                />
-              </div>
-            )}
+                className="ambient-blob-cyan absolute -left-16 -top-24 h-128 w-xl rounded-full opacity-[0.55] blur-3xl"
+                style={{
+                  background: 'radial-gradient(circle, #29a8d4 0%, transparent 72%)',
+                }}
+              />
+              <div
+                className="ambient-blob-indigo absolute left-[18%] -top-28 h-120 w-lg rounded-full opacity-[0.52] blur-3xl"
+                style={{
+                  background: 'radial-gradient(circle, #3b4ec9 0%, transparent 72%)',
+                }}
+              />
+              <div
+                className="ambient-blob-amber left-1/2 -translate-x-1/2 absolute -top-20 h-112 w-md rounded-full opacity-[0.42] blur-3xl"
+                style={{
+                  background: 'radial-gradient(circle, #e6cf7a 0%, transparent 72%)',
+                }}
+              />
+              <div
+                className="ambient-blob-magenta absolute right-[18%] -top-24 h-120 w-lg rounded-full opacity-[0.50] blur-3xl"
+                style={{
+                  background: 'radial-gradient(circle, #8f2968 0%, transparent 72%)',
+                }}
+              />
+              <div
+                className="ambient-blob-rose absolute -right-16 -top-24 h-128 w-xl rounded-full opacity-[0.58] blur-3xl"
+                style={{
+                  background: 'radial-gradient(circle, #c7387d 0%, transparent 72%)',
+                }}
+              />
+              <div
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-56"
+                style={{
+                  background: 'linear-gradient(to bottom, transparent 0%, #000000 100%)',
+                }}
+              />
+            </div>
+          )}
 
           {activeAlbum ? (
             <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
@@ -1259,10 +1312,15 @@ export function App() {
           ) : activeArtist ? (
             <ArtistPage
               profile={activeArtist}
+              isLoading={isArtistLoading}
               currentTrackKey={currentKey}
               isPlaying={isPlaying}
               likedIds={likedIds}
-              onBack={() => setActiveArtist(null)}
+              onBack={() => {
+                artistRequestIdRef.current += 1;
+                setIsArtistLoading(false);
+                setActiveArtist(null);
+              }}
               onPlayTrack={(track, list) => void playTrackItem(track, list)}
               onShufflePlay={handleShufflePlay}
               onOpenAlbum={(album) => handleOpenAlbum(album, false)}
@@ -1464,9 +1522,9 @@ export function App() {
               recommendationShelves={recommendationShelves}
               recommendedAlbums={recommendedAlbums}
               searchOverview={searchOverview}
-              searchTracksLoading={searchTracksLoading}
-              searchAlbumsLoading={searchAlbumsLoading}
-              searchArtistsLoading={searchArtistsLoading}
+              searchTracksLoading={searchQuery.trim().length >= 2 && searchTracksLoading}
+              searchAlbumsLoading={searchQuery.trim().length >= 2 && searchAlbumsLoading}
+              searchArtistsLoading={searchQuery.trim().length >= 2 && searchArtistsLoading}
               likedTracks={likedTracks}
               historyTracks={historyTracks}
               queueTracks={queue}
