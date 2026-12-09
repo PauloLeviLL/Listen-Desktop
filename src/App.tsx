@@ -12,10 +12,11 @@ import {
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
+import { HeroAurora } from './components/HeroAurora.tsx';
 import {
-  LibrarySidebar,
+  LibraryDock,
   type SidebarFilter,
-} from './components/LibrarySidebar.tsx';
+} from './components/LibraryDock.tsx';
 import { NowPlayingPanel, type PanelTab } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
@@ -124,7 +125,7 @@ export function App() {
   const [muted, setMuted] = useState(false);
 
   const [section, setSection] = useState<SectionTab>('Tudo');
-  const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter | null>(null);
   const [panel, setPanel] = useState<PanelTab | null>('nowPlaying');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1039,8 +1040,6 @@ export function App() {
     : -1;
   const upNext = currentIndex >= 0 ? queue.slice(currentIndex + 1) : queue.slice(0, 10);
 
-  const isCatalogHome = !activeAlbum && !activeArtist && !activePlaylist;
-
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white">
       <audio ref={audioRef} preload="metadata" />
@@ -1090,82 +1089,11 @@ export function App() {
       </div>
 
       <div className="relative z-10 flex min-h-0 flex-1 gap-2 px-2 pb-2">
-        <LibrarySidebar
-          expanded={sidebarExpanded}
-          likedTracks={likedTracks}
-          trendingTracks={trendingTracks}
-          localTracks={localTracks}
-          playlists={playlists}
-          selectedPlaylistId={activePlaylist?.id ?? null}
-          activeFilter={sidebarFilter}
-          currentTrackKey={currentKey}
-          isPlaying={isPlaying}
-          onToggleExpanded={setSidebarExpanded}
-          onSelectFilter={handleSelectFilter}
-          onOpenLikesTab={() => {
-            artistRequestIdRef.current += 1;
-            setIsArtistLoading(false);
-            setActiveAlbum(null);
-            setActiveArtist(null);
-            setActivePlaylist(null);
-            setSection('Curtidas');
-          }}
-          onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
-          onCreatePlaylist={handleCreatePlaylist}
-          onFocusSearch={() => searchInputRef.current?.focus()}
-          onImportLocalFiles={handleImportLocalFiles}
-          onPlayTrack={(track, list) => void playTrackItem(track, list)}
-        />
-
         <div
-          className={`relative flex min-w-0 flex-1 flex-col ${
+          className={`relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-canvas ${
             activeArtist ? '-mt-14' : ''
           }`}
         >
-          {isCatalogHome && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 -top-14 z-0 h-136"
-            >
-              <div
-                className="ambient-blob-cyan absolute -left-16 -top-24 h-128 w-xl rounded-full opacity-[0.55] blur-3xl"
-                style={{
-                  background: 'radial-gradient(circle, #29a8d4 0%, transparent 72%)',
-                }}
-              />
-              <div
-                className="ambient-blob-indigo absolute left-[18%] -top-28 h-120 w-lg rounded-full opacity-[0.52] blur-3xl"
-                style={{
-                  background: 'radial-gradient(circle, #3b4ec9 0%, transparent 72%)',
-                }}
-              />
-              <div
-                className="ambient-blob-amber left-1/2 -translate-x-1/2 absolute -top-20 h-112 w-md rounded-full opacity-[0.42] blur-3xl"
-                style={{
-                  background: 'radial-gradient(circle, #e6cf7a 0%, transparent 72%)',
-                }}
-              />
-              <div
-                className="ambient-blob-magenta absolute right-[18%] -top-24 h-120 w-lg rounded-full opacity-[0.50] blur-3xl"
-                style={{
-                  background: 'radial-gradient(circle, #8f2968 0%, transparent 72%)',
-                }}
-              />
-              <div
-                className="ambient-blob-rose absolute -right-16 -top-24 h-128 w-xl rounded-full opacity-[0.58] blur-3xl"
-                style={{
-                  background: 'radial-gradient(circle, #c7387d 0%, transparent 72%)',
-                }}
-              />
-              <div
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-56"
-                style={{
-                  background: 'linear-gradient(to bottom, transparent 0%, #000000 100%)',
-                }}
-              />
-            </div>
-          )}
-
           {activeAlbum ? (
             <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
@@ -1515,41 +1443,46 @@ export function App() {
               )}
             </main>
           ) : (
-            <CatalogFeed
-              section={section}
-              searchQuery={searchQuery}
-              trendingTracks={trendingTracks}
-              recommendationShelves={recommendationShelves}
-              recommendedAlbums={recommendedAlbums}
-              searchOverview={searchOverview}
-              searchTracksLoading={searchQuery.trim().length >= 2 && searchTracksLoading}
-              searchAlbumsLoading={searchQuery.trim().length >= 2 && searchAlbumsLoading}
-              searchArtistsLoading={searchQuery.trim().length >= 2 && searchArtistsLoading}
-              likedTracks={likedTracks}
-              historyTracks={historyTracks}
-              queueTracks={queue}
-              playlists={playlists}
-              currentTrackKey={currentKey}
-              isPlaying={isPlaying}
-              isLoading={isLoading}
-              error={error}
-              likedIds={likedIds}
-              onSelectSection={setSection}
-              onPlayTrack={(track, list) => void playTrackItem(track, list)}
-              onOpenAlbum={(album) => handleOpenAlbum(album, false)}
-              onPlayAlbum={(album) => handleOpenAlbum(album, true)}
-              onQueueTrack={handleQueueTrack}
-              onQueueShelf={handleQueueShelf}
-              onSelectArtist={(name) => void handleOpenArtist(name)}
-              onToggleLike={(track) => void handleToggleLike(track)}
-              onClearHistory={() => void handleClearHistory()}
-              onAddTrackToPlaylist={(playlistId, track) =>
-                void handleAddTrackToPlaylist(playlistId, track)
-              }
-              onQuickCreatePlaylistAndAdd={(name, track) =>
-                void handleQuickCreatePlaylistAndAdd(name, track)
-              }
-            />
+            <div className="relative min-h-0 flex-1 overflow-y-auto bg-canvas">
+              <HeroAurora className="pointer-events-none absolute inset-x-0 top-0 z-0 h-136" />
+              <div className="relative z-10 flex min-h-full flex-col">
+                <CatalogFeed
+                  section={section}
+                  searchQuery={searchQuery}
+                  trendingTracks={trendingTracks}
+                  recommendationShelves={recommendationShelves}
+                  recommendedAlbums={recommendedAlbums}
+                  searchOverview={searchOverview}
+                  searchTracksLoading={searchQuery.trim().length >= 2 && searchTracksLoading}
+                  searchAlbumsLoading={searchQuery.trim().length >= 2 && searchAlbumsLoading}
+                  searchArtistsLoading={searchQuery.trim().length >= 2 && searchArtistsLoading}
+                  likedTracks={likedTracks}
+                  historyTracks={historyTracks}
+                  queueTracks={queue}
+                  playlists={playlists}
+                  currentTrackKey={currentKey}
+                  isPlaying={isPlaying}
+                  isLoading={isLoading}
+                  error={error}
+                  likedIds={likedIds}
+                  onSelectSection={setSection}
+                  onPlayTrack={(track, list) => void playTrackItem(track, list)}
+                  onOpenAlbum={(album) => handleOpenAlbum(album, false)}
+                  onPlayAlbum={(album) => handleOpenAlbum(album, true)}
+                  onQueueTrack={handleQueueTrack}
+                  onQueueShelf={handleQueueShelf}
+                  onSelectArtist={(name) => void handleOpenArtist(name)}
+                  onToggleLike={(track) => void handleToggleLike(track)}
+                  onClearHistory={() => void handleClearHistory()}
+                  onAddTrackToPlaylist={(playlistId, track) =>
+                    void handleAddTrackToPlaylist(playlistId, track)
+                  }
+                  onQuickCreatePlaylistAndAdd={(name, track) =>
+                    void handleQuickCreatePlaylistAndAdd(name, track)
+                  }
+                />
+              </div>
+            </div>
           )}
         </div>
 
@@ -1573,6 +1506,33 @@ export function App() {
           />
         )}
       </div>
+
+      <LibraryDock
+        expanded={libraryOpen}
+        likedTracks={likedTracks}
+        trendingTracks={trendingTracks}
+        localTracks={localTracks}
+        playlists={playlists}
+        selectedPlaylistId={activePlaylist?.id ?? null}
+        activeFilter={sidebarFilter}
+        currentTrackKey={currentKey}
+        isPlaying={isPlaying}
+        onToggleExpanded={setLibraryOpen}
+        onSelectFilter={handleSelectFilter}
+        onOpenLikesTab={() => {
+          artistRequestIdRef.current += 1;
+          setIsArtistLoading(false);
+          setActiveAlbum(null);
+          setActiveArtist(null);
+          setActivePlaylist(null);
+          setSection('Curtidas');
+        }}
+        onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
+        onCreatePlaylist={handleCreatePlaylist}
+        onFocusSearch={() => searchInputRef.current?.focus()}
+        onImportLocalFiles={handleImportLocalFiles}
+        onPlayTrack={(track, list) => void playTrackItem(track, list)}
+      />
 
       <div className="relative z-20">
         <PlayerBar
