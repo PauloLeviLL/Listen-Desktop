@@ -35,26 +35,30 @@ interface FlowVariantStyle {
 
 const VARIANT_STYLES: Record<FlowButtonVariant, FlowVariantStyle> = {
   primary: {
-    button: 'border border-white/85 bg-white text-[#111111] hover:border-transparent',
-    arrow: 'stroke-[#111111] group-hover:stroke-white',
+    button:
+      'border border-white bg-white text-[#111111] [@media(hover:hover)]:hover:border-[#111111] [@media(hover:hover)]:hover:bg-[#111111]',
+    arrow: 'stroke-[#111111] [@media(hover:hover)]:group-hover:stroke-white',
     circle: 'bg-[#111111]',
     textHover: '[@media(hover:hover)]:group-hover:text-white',
   },
   secondary: {
-    button: 'border border-white/20 bg-surface text-white hover:border-transparent',
-    arrow: 'stroke-white group-hover:stroke-[#111111]',
+    button:
+      'border border-white/20 bg-surface text-white [@media(hover:hover)]:hover:border-white [@media(hover:hover)]:hover:bg-white',
+    arrow: 'stroke-white [@media(hover:hover)]:group-hover:stroke-[#111111]',
     circle: 'bg-white',
     textHover: '[@media(hover:hover)]:group-hover:text-[#111111]',
   },
   outline: {
-    button: 'border border-white/30 bg-transparent text-white hover:border-transparent',
-    arrow: 'stroke-white group-hover:stroke-[#111111]',
+    button:
+      'border border-white/30 bg-transparent text-white [@media(hover:hover)]:hover:border-white [@media(hover:hover)]:hover:bg-white',
+    arrow: 'stroke-white [@media(hover:hover)]:group-hover:stroke-[#111111]',
     circle: 'bg-white',
     textHover: '[@media(hover:hover)]:group-hover:text-[#111111]',
   },
   ghost: {
-    button: 'border border-transparent bg-transparent text-zinc-300 hover:border-transparent',
-    arrow: 'stroke-zinc-300 group-hover:stroke-white',
+    button:
+      'border border-transparent bg-transparent text-zinc-300 [@media(hover:hover)]:hover:border-white/10',
+    arrow: 'stroke-zinc-300 [@media(hover:hover)]:group-hover:stroke-white',
     circle: 'bg-white/[0.12]',
     textHover: '[@media(hover:hover)]:group-hover:text-white',
   },
@@ -84,7 +88,7 @@ export function FlowButton({
       aria-busy={loading || undefined}
       className={cn(
         'group relative inline-flex shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full font-semibold select-none',
-        'transition-all duration-600 ease-[cubic-bezier(0.23,1,0.32,1)]',
+        'transition-[border-color,background-color,transform,opacity] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]',
         'active:scale-[0.96]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70',
         'disabled:pointer-events-none disabled:opacity-40',
@@ -130,7 +134,7 @@ export function FlowButton({
         className={cn(
           'pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0',
           'transition-all duration-800 ease-[cubic-bezier(0.19,1,0.22,1)]',
-          '[@media(hover:hover)]:group-hover:h-65 [@media(hover:hover)]:group-hover:w-65 [@media(hover:hover)]:group-hover:opacity-100',
+          '[@media(hover:hover)]:group-hover:h-115 [@media(hover:hover)]:group-hover:w-115 [@media(hover:hover)]:group-hover:opacity-100',
           'motion-reduce:hidden',
           style.circle,
         )}
