@@ -20,11 +20,11 @@ const ICON_SIZES: Record<IconButtonSize, string> = {
 
 const ICON_VARIANTS: Record<IconButtonVariant, string> = {
   ghost:
-    'bg-transparent text-zinc-400 hover:bg-white/[0.07] hover:text-white active:scale-95',
+    'bg-transparent text-zinc-400 hover:bg-white/[0.08] hover:text-white active:bg-white/[0.14]',
   surface:
-    'border border-white/10 bg-[#141417] text-zinc-200 hover:border-white/20 hover:bg-[#1e1e24] hover:text-white active:scale-95',
+    'border border-white/10 bg-surface text-zinc-200 hover:border-white/25 hover:bg-[#222228] hover:text-white active:bg-[#2a2a32]',
   solid:
-    'bg-white text-black hover:bg-zinc-200 active:scale-95',
+    'bg-white text-black hover:bg-zinc-200 hover:text-black active:bg-zinc-300',
 };
 
 export function IconButton({
@@ -47,13 +47,13 @@ export function IconButton({
       disabled={disabled}
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-full select-none',
-        'transition-[background-color,border-color,color,transform,opacity] duration-200',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/60',
+        'transition-[background-color,border-color,color,opacity] duration-150 ease-out',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70',
         'disabled:pointer-events-none disabled:opacity-35',
-        'motion-reduce:transition-none motion-reduce:active:scale-100',
+        'motion-reduce:transition-none',
         ICON_SIZES[size],
         ICON_VARIANTS[variant],
-        active && variant !== 'solid' && 'bg-white/12 text-white',
+        active && variant !== 'solid' && 'bg-white/[0.14] text-white',
         className,
       )}
       {...props}

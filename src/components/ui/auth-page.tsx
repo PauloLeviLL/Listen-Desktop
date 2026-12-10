@@ -1,18 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { cn } from '../../lib/utils.ts';
 import {
-  getCurrentUser,
   loginUser,
   loginWithGoogle,
   registerUser,
   setStoredToken,
   type AuthResponse,
-  type AuthUser,
 } from '../../services/listenApi.ts';
 import { ListenLogo } from '../ListenLogo.tsx';
 import { FlowButton } from './flow-button.tsx';
@@ -67,66 +63,25 @@ function isTauriRuntime(): boolean {
   );
 }
 
-function decodeJwtPayload(
-  token: string,
-): (Partial<AuthUser> & { sub?: string; name?: string }) | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    const json = atob(padded);
-    return JSON.parse(json) as Partial<AuthUser> & { sub?: string; name?: string };
-  } catch {
-    return null;
-  }
-}
-
-function extractAuthCallbackParams(
-  rawUrl: string,
-): { token: string | null; error: string | null } | null {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'listen:') return null;
-
-    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
-    const rawToken =
-      parsed.searchParams.get('token') ||
-      parsed.searchParams.get('accessToken') ||
-      hashParams.get('token') ||
-      hashParams.get('accessToken') ||
-      null;
-
-    const error =
-      parsed.searchParams.get('error')?.trim() ||
-      parsed.searchParams.get('error_description')?.trim() ||
-      hashParams.get('error')?.trim() ||
-      null;
-
-    return {
-      token: rawToken ? decodeURIComponent(rawToken).trim() : null,
-      error,
-    };
-  } catch {
-    return null;
-  }
-}
-
 function FloatingPaths({ position }: { position: number }) {
   const prefersReduced = useReducedMotion();
 
-  const paths = Array.from({ length: 24 }, (_, i) => ({
-    id: i,
-    d: `M-${340 - i * 6 * position} -${160 + i * 7}C-${
-      340 - i * 6 * position
-    } -${160 + i * 7} -${270 - i * 6 * position} ${210 - i * 6} ${
-      150 - i * 6 * position
-    } ${330 - i * 6}C${590 - i * 6 * position} ${450 - i * 6} ${
-      660 - i * 6 * position
-    } ${820 - i * 6} ${660 - i * 6 * position} ${820 - i * 6}`,
-    width: 0.6 + (i % 6) * 0.14,
-    opacity: 0.04 + (i % 8) * 0.015,
-  }));
+  const paths = useMemo(
+    () =>
+      Array.from({ length: 10 }, (_, i) => ({
+        id: i,
+        d: `M-${320 - i * 14 * position} -${150 + i * 16}C-${
+          320 - i * 14 * position
+        } -${150 + i * 16} -${240 - i * 14 * position} ${200 - i * 14} ${
+          160 - i * 14 * position
+        } ${320 - i * 14}C${560 - i * 14 * position} ${440 - i * 14} ${
+          640 - i * 14 * position
+        } ${800 - i * 14} ${640 - i * 14 * position} ${800 - i * 14}`,
+        width: 0.7 + (i % 4) * 0.15,
+        opacity: 0.05 + (i % 5) * 0.015,
+      })),
+    [position],
+  );
 
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -138,17 +93,21 @@ function FloatingPaths({ position }: { position: number }) {
             stroke="currentColor"
             strokeWidth={path.width}
             strokeOpacity={path.opacity}
-            initial={prefersReduced ? { pathLength: 1, opacity: path.opacity } : { pathLength: 0.35, opacity: 0.25 }}
+            initial={
+              prefersReduced
+                ? { pathLength: 1, opacity: path.opacity }
+                : { pathLength: 0.45, opacity: path.opacity * 0.7 }
+            }
             animate={
               prefersReduced
                 ? { pathLength: 1, opacity: path.opacity }
                 : {
-                    pathLength: [0.35, 1, 0.35],
-                    opacity: [0.2, 0.55, 0.2],
+                    pathLength: [0.45, 1, 0.45],
+                    opacity: [path.opacity * 0.7, path.opacity * 1.4, path.opacity * 0.7],
                   }
             }
             transition={{
-              duration: 22 + (path.id % 5) * 3,
+              duration: 24 + (path.id % 4) * 4,
               repeat: Number.POSITIVE_INFINITY,
               ease: 'linear',
             }}
@@ -179,128 +138,27 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const googleContainerRef = useRef<HTMLDivElement | null>(null);
-  const processedTokensRef = useRef<Set<string>>(new Set());
-  const rememberMeRef = useRef(rememberMe);
   const onAuthenticatedRef = useRef(onAuthenticated);
   const onBackRef = useRef(onBack);
+  const rememberMeRef = useRef(rememberMe);
 
   useEffect(() => {
-    rememberMeRef.current = rememberMe;
     onAuthenticatedRef.current = onAuthenticated;
     onBackRef.current = onBack;
-  }, [rememberMe, onAuthenticated, onBack]);
+    rememberMeRef.current = rememberMe;
+  }, [onAuthenticated, onBack, rememberMe]);
 
-  const isDesktopApp = isTauriRuntime();
-
-  const bringWindowToFront = useCallback(async () => {
-    try {
-      const appWindow = getCurrentWindow();
-      await appWindow.unminimize();
-      await appWindow.show();
-      await appWindow.setFocus();
-    } catch {
-      // Ignora caso foco de janela não esteja disponível
-    }
-  }, []);
-
-  const handleDeepLinkUrl = useCallback(
-    async (rawUrl: string) => {
-      const params = extractAuthCallbackParams(rawUrl);
-      if (!params) return;
-
-      void bringWindowToFront();
-
-      if (params.error) {
-        setError(params.error);
-        setSubmitting(false);
-        return;
-      }
-
-      const token = params.token;
-      if (!token) {
-        setError('Retorno do Google sem token na URL.');
-        setSubmitting(false);
-        return;
-      }
-
-      if (processedTokensRef.current.has(token)) return;
-      processedTokensRef.current.add(token);
-
-      setSubmitting(true);
-      setError(null);
-      setStoredToken(token, rememberMeRef.current);
-
-      try {
-        const me = await getCurrentUser(token);
-        onAuthenticatedRef.current({ accessToken: token, user: me });
-        onBackRef.current();
-      } catch {
-        const claims = decodeJwtPayload(token);
-        if (claims?.sub || claims?.email) {
-          const fallbackUser: AuthUser = {
-            id: claims.id || claims.sub || '',
-            email: claims.email || '',
-            displayName: claims.displayName || claims.name || claims.email || 'Usuário',
-          };
-          onAuthenticatedRef.current({ accessToken: token, user: fallbackUser });
-          onBackRef.current();
-        } else {
-          processedTokensRef.current.delete(token);
-          setStoredToken(null, rememberMeRef.current);
-          setError('Token recebido, mas não foi possível validar a sessão na API.');
-        }
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [bringWindowToFront],
-  );
+  const isDesktopApp = useMemo(() => isTauriRuntime(), []);
 
   useEffect(() => {
     if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onBack();
+      if (e.key === 'Escape') onBackRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onBack]);
-
-  useEffect(() => {
-    if (!isDesktopApp) return;
-
-    let cancelled = false;
-    let unlistenFn: (() => void) | undefined;
-
-    void getCurrent()
-      .then((urls) => {
-        if (cancelled || !urls?.length) return;
-        for (const url of urls) {
-          void handleDeepLinkUrl(url);
-        }
-      })
-      .catch(() => {});
-
-    void onOpenUrl((urls: string[]) => {
-      if (cancelled) return;
-      for (const url of urls) {
-        void handleDeepLinkUrl(url);
-      }
-    })
-      .then((unlisten: () => void) => {
-        if (cancelled) {
-          unlisten();
-        } else {
-          unlistenFn = unlisten;
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-      if (unlistenFn) unlistenFn();
-    };
-  }, [isDesktopApp, handleDeepLinkUrl]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || isDesktopApp || !GOOGLE_CLIENT_ID || !googleContainerRef.current) return;
@@ -328,9 +186,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
             setError(null);
             try {
               const auth = await loginWithGoogle(response.credential);
-              setStoredToken(auth.accessToken ?? null, rememberMe);
-              onAuthenticated(auth);
-              onBack();
+              setStoredToken(auth.accessToken ?? null, rememberMeRef.current);
+              onAuthenticatedRef.current(auth);
+              onBackRef.current();
             } catch (err) {
               setError(
                 err instanceof Error ? err.message : 'Erro no login com Google.',
@@ -393,11 +251,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
       script.onload = null;
       script.onerror = null;
     };
-  }, [open, isDesktopApp, rememberMe, onAuthenticated, onBack]);
+  }, [open, isDesktopApp]);
 
-  if (!open) return null;
-
-  const handleExternalGoogleLogin = async () => {
+  const handleExternalGoogleLogin = useCallback(async () => {
     const targetUrl = `${API_BASE_URL}/api/auth/google/start`;
     setSubmitting(true);
     setError(null);
@@ -415,7 +271,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
     } finally {
       setSubmitting(false);
     }
-  };
+  }, []);
+
+  if (!open) return null;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -466,23 +324,26 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
         </div>
       </section>
 
-      <section className="relative flex min-h-screen w-full flex-1 flex-col justify-center bg-black px-5 py-16 sm:px-8 lg:min-h-0 lg:px-12">
-        <div className="fixed top-4 left-4 z-20 sm:top-6 sm:left-6">
-          <IconButton
-            label="Voltar ao catálogo"
-            variant="surface"
-            size="md"
-            onClick={onBack}
-          >
-            <ArrowLeft className="size-4" />
-          </IconButton>
-        </div>
-
-        <div className="mx-auto w-full max-w-sm space-y-6">
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <ListenLogo className="size-7" showWordmark />
+      <section className="flex min-h-screen w-full flex-1 flex-col bg-black px-5 py-5 sm:px-8 sm:py-6 lg:min-h-0 lg:justify-between lg:px-12 lg:py-8">
+        <header className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <IconButton
+              label="Voltar ao catálogo"
+              variant="surface"
+              size="md"
+              onClick={onBack}
+            >
+              <ArrowLeft className="size-4" />
+            </IconButton>
+            <span className="text-xs font-medium text-zinc-400">Voltar ao catálogo</span>
           </div>
 
+          <div className="flex items-center gap-2 lg:hidden">
+            <ListenLogo className="size-7" showWordmark />
+          </div>
+        </header>
+
+        <div className="my-auto mx-auto w-full max-w-sm space-y-6 py-8 lg:py-0">
           <div className="space-y-1.5">
             <h1 className="text-2xl font-bold tracking-tight text-white">
               {mode === 'login' ? 'Entrar no Listen' : 'Criar conta no Listen'}
@@ -661,6 +522,8 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
             )}
           </div>
         </div>
+
+        <div className="hidden h-4 lg:block" aria-hidden="true" />
       </section>
     </main>
   );

@@ -23,6 +23,8 @@ import {
 } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import { FlowButton } from './components/ui/flow-button.tsx';
+import { IconButton } from './components/ui/icon-button.tsx';
 import { WarpGradient } from './components/ui/warp-gradient.tsx';
 import { AlbumArt } from './covers.tsx';
 import {
@@ -95,6 +97,7 @@ export function App() {
   const reportedCompletionKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef(0);
   const artistRequestIdRef = useRef(0);
+  const consumedDeepLinkTokensRef = useRef<Set<string>>(new Set());
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -831,7 +834,6 @@ export function App() {
 
       for (const rawUrl of urls) {
         if (!rawUrl) continue;
-        console.log('[DEEP LINK url]', rawUrl);
 
         try {
           const parsed = new URL(rawUrl);
@@ -844,11 +846,11 @@ export function App() {
             hashParams.get('token')?.trim() ||
             hashParams.get('accessToken')?.trim();
 
-          if (!token) {
-            console.warn('[DEEP LINK] Sem token na URL:', rawUrl);
+          if (!token || consumedDeepLinkTokensRef.current.has(token)) {
             continue;
           }
 
+          consumedDeepLinkTokensRef.current.add(token);
           setStoredToken(token, true);
           void getCurrentUser(token)
             .then(async (profile) => {
@@ -858,6 +860,7 @@ export function App() {
               notify(`Bem-vindo, ${profile.displayName || profile.email}`);
             })
             .catch((err) => {
+              consumedDeepLinkTokensRef.current.delete(token);
               console.error('[DEEP LINK] Erro ao validar sessão:', err);
             });
           break;
@@ -875,18 +878,15 @@ export function App() {
         if (cancelled) return;
 
         const initialUrls = await deepLinkMod.getCurrent().catch(() => null);
-        console.log('[DEEP LINK getCurrent]', initialUrls);
         consumeAuthUrls(initialUrls);
 
         unlistenDeepLink = await deepLinkMod.onOpenUrl((urls) => {
-          console.log('[DEEP LINK onOpenUrl]', urls);
           consumeAuthUrls(urls);
         });
 
         unlistenCustomEvent = await eventMod.listen<string[]>(
           'listen-deep-link',
           (event) => {
-            console.log('[DEEP LINK listen-deep-link]', event.payload);
             consumeAuthUrls(event.payload);
           },
         );
@@ -1283,34 +1283,40 @@ export function App() {
                 <div className="flex items-center gap-2">
                   {activeAlbum.tracks.length > 0 && (
                     <>
-                      <button
+                      <FlowButton
                         type="button"
+                        variant="secondary"
+                        size="sm"
+                        withArrow={false}
                         onClick={() => handleQueueShelf(activeAlbum.tracks)}
-                        className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
                       >
                         <ListPlus className="size-3.5" />
-                        Na fila
-                      </button>
-                      <button
+                        <span>Na fila</span>
+                      </FlowButton>
+                      <FlowButton
                         type="button"
+                        variant="primary"
+                        size="sm"
+                        withArrow={false}
                         onClick={() =>
                           void playTrackItem(activeAlbum.tracks[0], activeAlbum.tracks)
                         }
-                        className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
                       >
                         <Play className="size-3.5 fill-black" />
-                        Tocar
-                      </button>
+                        <span>Tocar</span>
+                      </FlowButton>
                     </>
                   )}
-                  <button
+                  <FlowButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
+                    withArrow={false}
                     onClick={() => setActiveAlbum(null)}
-                    className="flex h-9 items-center gap-1 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
                   >
                     <X className="size-3.5" />
-                    Voltar
-                  </button>
+                    <span>Voltar</span>
+                  </FlowButton>
                 </div>
               </div>
 
@@ -1367,25 +1373,22 @@ export function App() {
                           A seguir
                         </button>
 
-                        <button
-                          type="button"
-                          title="Adicionar à fila"
+                        <IconButton
+                          label="Adicionar à fila"
+                          size="sm"
                           onClick={() => handleQueueTrack(track, false)}
-                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
                         >
                           <ListPlus className="size-4" />
-                        </button>
+                        </IconButton>
 
-                        <button
-                          type="button"
-                          title={isLiked ? 'Descurtir' : 'Curtir'}
+                        <IconButton
+                          label={isLiked ? 'Descurtir' : 'Curtir'}
+                          size="sm"
+                          active={isLiked}
                           onClick={() => void handleToggleLike(track)}
-                          className={`rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white ${
-                            isLiked ? 'text-white' : ''
-                          }`}
                         >
                           <span className="text-xs">{isLiked ? '♥' : '♡'}</span>
-                        </button>
+                        </IconButton>
                       </div>
                     );
                   })}
@@ -1436,22 +1439,26 @@ export function App() {
                         className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-pale-slate outline-none focus:border-white/40"
                       />
                       <div className="flex items-center gap-2">
-                        <button
+                        <FlowButton
                           type="button"
+                          variant="primary"
+                          size="sm"
+                          withArrow={false}
                           onClick={() => void handleSavePlaylistDetails()}
-                          className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black"
                         >
                           <Check className="size-3.5" />
-                          Salvar
-                        </button>
-                        <button
+                          <span>Salvar</span>
+                        </FlowButton>
+                        <FlowButton
                           type="button"
+                          variant="secondary"
+                          size="sm"
+                          withArrow={false}
                           onClick={() => setEditingPlaylist(false)}
-                          className="flex h-8 items-center gap-1 rounded-full border border-line bg-surface px-3 text-xs text-pale-slate"
                         >
                           <X className="size-3.5" />
-                          Cancelar
-                        </button>
+                          <span>Cancelar</span>
+                        </FlowButton>
                       </div>
                     </div>
                   ) : (
@@ -1474,37 +1481,43 @@ export function App() {
 
                 <div className="flex items-center gap-2">
                   {activePlaylist.tracks.length > 0 && (
-                    <button
+                    <FlowButton
                       type="button"
+                      variant="primary"
+                      size="sm"
+                      withArrow={false}
                       onClick={() =>
                         void playTrackItem(activePlaylist.tracks[0], activePlaylist.tracks)
                       }
-                      className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
                     >
                       <Play className="size-3.5 fill-black" />
-                      Tocar
-                    </button>
+                      <span>Tocar</span>
+                    </FlowButton>
                   )}
-                  <button
+                  <FlowButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
+                    withArrow={false}
                     onClick={() => {
                       setEditName(activePlaylist.name);
                       setEditDescription(activePlaylist.description ?? '');
                       setEditingPlaylist((prev) => !prev);
                     }}
-                    className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:text-white"
                   >
                     <Edit3 className="size-3.5" />
-                    Editar
-                  </button>
-                  <button
+                    <span>Editar</span>
+                  </FlowButton>
+                  <FlowButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
+                    withArrow={false}
                     onClick={() => void handleDeleteActivePlaylist()}
-                    className="flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-xs font-medium text-pale-slate transition-colors hover:border-red-500/40 hover:text-red-200"
                   >
                     <Trash2 className="size-3.5" />
-                    Excluir
-                  </button>
+                    <span>Excluir</span>
+                  </FlowButton>
                 </div>
               </div>
 
@@ -1557,40 +1570,36 @@ export function App() {
                           {formatTime(track.durationSeconds)}
                         </span>
 
-                        <button
-                          type="button"
-                          title="Mover para cima"
+                        <IconButton
+                          label="Mover para cima"
+                          size="sm"
                           disabled={idx === 0}
                           onClick={() => void handleMovePlaylistTrack(idx, -1)}
-                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
                         >
                           <ArrowUp className="size-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Mover para baixo"
+                        </IconButton>
+                        <IconButton
+                          label="Mover para baixo"
+                          size="sm"
                           disabled={idx === activePlaylist.tracks.length - 1}
                           onClick={() => void handleMovePlaylistTrack(idx, 1)}
-                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white disabled:opacity-30"
                         >
                           <ArrowDown className="size-4" />
-                        </button>
-                        <button
-                          type="button"
-                          title="Adicionar à fila"
+                        </IconButton>
+                        <IconButton
+                          label="Adicionar à fila"
+                          size="sm"
                           onClick={() => handleQueueTrack(track, false)}
-                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
                         >
                           <ListPlus className="size-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Remover da playlist"
+                        </IconButton>
+                        <IconButton
+                          label="Remover da playlist"
+                          size="sm"
                           onClick={() => void handleRemoveTrackFromPlaylist(track)}
-                          className="rounded-md p-1.5 text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
                         >
                           <Trash2 className="size-4" />
-                        </button>
+                        </IconButton>
                       </div>
                     );
                   })}

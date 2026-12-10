@@ -245,6 +245,12 @@ export const CatalogFeed = memo(function CatalogFeed({
     );
   }, [safeShelves, safeAlbums, trendingTracks, discoveryShelf]);
 
+  const showClearHistory =
+    section === 'Histórico' &&
+    !isSearching &&
+    !isShortQuery &&
+    historyTracks.length > 0;
+
   const renderAlbumGrid = (
     title: string,
     albums: readonly RecommendedAlbum[],
@@ -283,7 +289,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                     e.stopPropagation();
                     onPlayAlbum(album);
                   }}
-                  className="absolute right-3.5 bottom-3.5 size-11 opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 focus-visible:opacity-100"
+                  className="absolute right-3.5 bottom-3.5 size-11 opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <Play className="ml-0.5 size-4 fill-black text-black" />
                 </IconButton>
@@ -577,8 +583,8 @@ export const CatalogFeed = memo(function CatalogFeed({
   return (
     <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto">
       <div className="relative z-10 p-4 sm:p-6">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="mb-6 flex h-8 items-center justify-between gap-3">
+          <div className="no-scrollbar flex h-8 min-w-0 flex-1 items-center gap-2 overflow-x-auto">
             {SECTION_TABS.map((tab) => {
               const active = !isSearching && !isShortQuery && section === tab;
               return (
@@ -586,7 +592,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                   key={tab}
                   type="button"
                   onClick={() => onSelectSection(tab)}
-                  className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
+                  className={`h-8 shrink-0 rounded-full px-3.5 text-xs transition-colors ${
                     active
                       ? 'bg-white font-semibold text-black'
                       : 'border border-white/10 bg-surface font-medium text-zinc-300 hover:border-white/20 hover:text-white'
@@ -598,10 +604,8 @@ export const CatalogFeed = memo(function CatalogFeed({
             })}
           </div>
 
-          {section === 'Histórico' &&
-            !isSearching &&
-            !isShortQuery &&
-            historyTracks.length > 0 && (
+          <div className="flex h-8 w-36 shrink-0 items-center justify-end">
+            {showClearHistory && (
               <FlowButton
                 type="button"
                 variant="secondary"
@@ -613,6 +617,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                 <span>Limpar histórico</span>
               </FlowButton>
             )}
+          </div>
         </div>
 
         {error && (
