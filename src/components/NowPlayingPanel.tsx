@@ -121,20 +121,20 @@ export function NowPlayingPanel({
   }, [activeIndex, currentKey, panel]);
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-panel xl:w-80">
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <ListMusic className="size-4 text-zinc-400" />
+    <aside className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-panel xl:w-90">
+      <div className="flex items-center justify-between border-b border-white/10 px-4.5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <ListMusic className="size-4.5 text-zinc-400" />
           <span className="text-xs font-semibold uppercase tracking-wider text-white">
             {panel === 'queue' ? 'Fila de Reprodução' : 'Tocando Agora'}
           </span>
         </div>
         <IconButton label="Fechar painel lateral" size="sm" onClick={onClose}>
-          <span className="text-sm leading-none">×</span>
+          <span className="text-base leading-none">×</span>
         </IconButton>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4">
+      <div className="flex-1 space-y-5 overflow-y-auto p-4.5">
         {panel === 'nowPlaying' && (
           <>
             {!track ? (
@@ -142,7 +142,7 @@ export function NowPlayingPanel({
                 Escolha uma faixa para começar a ouvir.
               </p>
             ) : (
-              <div className="space-y-3.5">
+              <div className="space-y-4">
                 <button
                   type="button"
                   onClick={() => onItemPress?.({ kind: 'artwork', track })}
@@ -155,12 +155,12 @@ export function NowPlayingPanel({
                   />
                 </button>
 
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2.5">
                   <div className="min-w-0 flex-1">
                     <button
                       type="button"
                       onClick={() => onItemPress?.({ kind: 'title', track })}
-                      className="block w-full truncate text-left text-base font-bold text-white hover:underline"
+                      className="block w-full truncate text-left text-lg font-bold text-white hover:underline"
                     >
                       {track.title}
                     </button>
@@ -183,18 +183,18 @@ export function NowPlayingPanel({
                   {!track.isLocal && (
                     <IconButton
                       label={isLiked ? 'Descurtir' : 'Curtir'}
-                      size="sm"
+                      size="md"
                       active={isLiked}
                       onClick={() => onToggleLike(track)}
                     >
-                      <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+                      <Heart className={`size-4.5 ${isLiked ? 'fill-white text-white' : ''}`} />
                     </IconButton>
                   )}
                 </div>
 
                 {!track.isLocal && playlists.length > 0 && (
-                  <div className="space-y-1 pt-1">
-                    <p className="text-[11px] font-medium text-zinc-400">
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-xs font-medium text-zinc-400">
                       Salvar em playlist
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -203,9 +203,9 @@ export function NowPlayingPanel({
                           key={pl.id}
                           type="button"
                           onClick={() => onAddTrackToPlaylist(pl.id, track)}
-                          className="flex items-center gap-1 rounded-full border border-white/10 bg-surface px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
+                          className="flex items-center gap-1 rounded-full border border-white/10 bg-surface px-3 py-1 text-xs text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
                         >
-                          <Plus className="size-3" />
+                          <Plus className="size-3.5" />
                           {pl.name}
                         </button>
                       ))}
@@ -215,14 +215,14 @@ export function NowPlayingPanel({
 
                 <div
                   style={{ backgroundColor: padColor }}
-                  className="max-h-80 overflow-y-auto rounded-xl border border-white/10 p-4 text-white transition-colors duration-500"
+                  className="max-h-88 overflow-y-auto rounded-xl border border-white/10 p-4.5 text-white transition-colors duration-500"
                 >
-                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-200">
+                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
                       Letra
                     </span>
                     {activeIndex >= 0 && (
-                      <span className="text-[11px] tabular-nums text-zinc-300">
+                      <span className="text-xs tabular-nums text-zinc-300">
                         {formatTime(currentTime)}
                       </span>
                     )}
@@ -259,7 +259,7 @@ export function NowPlayingPanel({
                                 track,
                               })
                             }
-                            className={`block w-full rounded-lg px-1.5 py-1 text-left leading-snug text-white transition-colors hover:bg-white/8 ${lineStyle}`}
+                            className={`block w-full rounded-lg px-2 py-1 text-left leading-snug text-white transition-colors hover:bg-white/8 ${lineStyle}`}
                           >
                             {line.text}
                           </button>
@@ -286,18 +286,18 @@ export function NowPlayingPanel({
                 return (
                   <div
                     key={`${key}-${idx}`}
-                    className={`flex items-center justify-between gap-1 rounded-lg p-1.5 ${
+                    className={`flex items-center justify-between gap-1.5 rounded-lg p-2 ${
                       isCurrent ? 'bg-white/8' : 'hover:bg-white/4'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => onPlayTrack(item, queue)}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
-                      <span className="w-4 text-center text-[11px] tabular-nums text-zinc-400">
+                      <span className="w-5 text-center text-xs tabular-nums text-zinc-400">
                         {isCurrent ? (
-                          <Play className="inline size-3 fill-white text-white" />
+                          <Play className="inline size-3.5 fill-white text-white" />
                         ) : (
                           idx + 1
                         )}
@@ -305,13 +305,13 @@ export function NowPlayingPanel({
                       <AlbumArt
                         artworkUrl={item.artworkUrl}
                         alt={item.title}
-                        className="size-8 shrink-0 rounded"
+                        className="size-9 shrink-0 rounded"
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium text-white">
                           {item.title}
                         </span>
-                        <span className="block truncate text-[11px] text-zinc-400">
+                        <span className="block truncate text-2xs text-zinc-400">
                           {item.artist}
                         </span>
                       </span>
@@ -322,26 +322,26 @@ export function NowPlayingPanel({
                       size="sm"
                       disabled={idx === 0}
                       onClick={() => onMoveQueueItem(idx, -1)}
-                      className="size-7"
+                      className="size-7.5"
                     >
-                      <ArrowUp className="size-3.5" />
+                      <ArrowUp className="size-4" />
                     </IconButton>
                     <IconButton
                       label="Descer na fila"
                       size="sm"
                       disabled={idx === queue.length - 1}
                       onClick={() => onMoveQueueItem(idx, 1)}
-                      className="size-7"
+                      className="size-7.5"
                     >
-                      <ArrowDown className="size-3.5" />
+                      <ArrowDown className="size-4" />
                     </IconButton>
                     <IconButton
                       label="Remover da fila"
                       size="sm"
                       onClick={() => onRemoveQueueItem(idx)}
-                      className="size-7"
+                      className="size-7.5"
                     >
-                      <Trash2 className="size-3.5" />
+                      <Trash2 className="size-4" />
                     </IconButton>
                   </div>
                 );

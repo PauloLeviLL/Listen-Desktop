@@ -35,29 +35,29 @@ function ArtistSkeletonSections() {
   return (
     <div className="space-y-10 bg-canvas p-5 sm:p-8">
       <section className="space-y-3">
-        <div className="h-6 w-32 animate-pulse rounded bg-surface" />
-        <div className="space-y-2">
+        <div className="h-6 w-36 animate-pulse rounded bg-surface" />
+        <div className="space-y-2.5">
           {Array.from({ length: 5 }).map((_, idx) => (
             <div
               key={idx}
-              className="flex items-center justify-between gap-3 rounded-xl border border-white/6 bg-surface/75 p-2"
+              className="flex items-center justify-between gap-3.5 rounded-xl border border-white/6 bg-surface/75 p-2.5"
             >
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="h-3 w-5 animate-pulse rounded bg-white/10" />
-                <div className="size-10 shrink-0 animate-pulse rounded bg-white/10" />
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/10" />
+              <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                <div className="h-3.5 w-6 animate-pulse rounded bg-white/10" />
+                <div className="size-11 shrink-0 animate-pulse rounded bg-white/10" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="h-4 w-2/5 animate-pulse rounded bg-white/10" />
                   <div className="h-3 w-1/4 animate-pulse rounded bg-white/6" />
                 </div>
               </div>
-              <div className="h-3 w-10 animate-pulse rounded bg-white/10" />
+              <div className="h-3.5 w-11 animate-pulse rounded bg-white/10" />
             </div>
           ))}
         </div>
       </section>
 
       <section className="space-y-4">
-        <div className="h-6 w-28 animate-pulse rounded bg-surface" />
+        <div className="h-6 w-32 animate-pulse rounded bg-surface" />
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="space-y-3">
@@ -131,7 +131,7 @@ export function ArtistPage({
 
   return (
     <main className="min-w-0 flex-1 overflow-y-auto bg-canvas">
-      <div className="relative h-128 w-full overflow-hidden bg-black sm:h-166">
+      <div className="relative h-136 w-full overflow-hidden bg-black sm:h-176">
         {showBannerPulse && (
           <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-surface/70" />
         )}
@@ -194,7 +194,7 @@ export function ArtistPage({
           }}
         />
 
-        <div className="relative flex h-full flex-col justify-between px-5 pt-16 pb-5 sm:px-8 sm:pt-18 sm:pb-8">
+        <div className="relative flex h-full flex-col justify-between px-5 pt-16 pb-6 sm:px-8 sm:pt-20 sm:pb-8">
           <div className="flex items-start justify-between gap-4">
             <span className="text-xs font-medium uppercase tracking-wider text-zinc-300">
               {profile.subtitle}
@@ -207,7 +207,7 @@ export function ArtistPage({
               withArrow={false}
               onClick={onBack}
             >
-              <X className="size-3.5" />
+              <X className="size-4" />
               <span>Voltar</span>
             </FlowButton>
           </div>
@@ -219,11 +219,11 @@ export function ArtistPage({
 
             {isLoading ? (
               <div className="flex items-center gap-2.5">
-                <div className="h-9 w-28 animate-pulse rounded-full bg-white/15" />
-                <div className="h-9 w-20 animate-pulse rounded-full bg-white/10" />
+                <div className="h-10 w-32 animate-pulse rounded-full bg-white/15" />
+                <div className="h-10 w-24 animate-pulse rounded-full bg-white/10" />
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-3">
                 {profile.topTracks.length > 0 && (
                   <FlowButton
                     type="button"
@@ -232,7 +232,7 @@ export function ArtistPage({
                     withArrow={false}
                     onClick={() => onShufflePlay(profile.topTracks)}
                   >
-                    <Shuffle className="size-3.5" />
+                    <Shuffle className="size-4" />
                     <span>Aleatório</span>
                   </FlowButton>
                 )}
@@ -244,7 +244,7 @@ export function ArtistPage({
                     withArrow={false}
                     onClick={() => onPlayTrack(allArtistTracks[0], allArtistTracks)}
                   >
-                    <Radio className="size-3.5" />
+                    <Radio className="size-4" />
                     <span>Mix</span>
                   </FlowButton>
                 )}
@@ -259,7 +259,7 @@ export function ArtistPage({
       ) : (
         <div className="space-y-10 bg-canvas p-5 sm:p-8">
           {profile.topTracks.length > 0 && (
-            <section className="space-y-2">
+            <section className="space-y-2.5">
               <h2 className="text-xl font-bold tracking-tight text-white">Só as tops</h2>
               <div className="space-y-1.5">
                 {profile.topTracks.map((track, idx) => {
@@ -269,7 +269,7 @@ export function ArtistPage({
                   return (
                     <div
                       key={key}
-                      className={`flex items-center justify-between gap-3 rounded-xl border p-2 transition-colors ${
+                      className={`flex items-center justify-between gap-3.5 rounded-xl border p-2.5 transition-colors ${
                         isCurrent
                           ? 'border-white/25 bg-[#1b1b20]'
                           : 'border-white/6 bg-surface/75 hover:border-white/15 hover:bg-[#19191e]'
@@ -278,15 +278,15 @@ export function ArtistPage({
                       <button
                         type="button"
                         onClick={() => onPlayTrack(track, profile.topTracks)}
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                       >
-                        <span className="w-5 text-center text-xs tabular-nums text-zinc-400">
+                        <span className="w-6 text-center text-xs tabular-nums text-zinc-400">
                           {isCurrent && isPlaying ? '▶' : idx + 1}
                         </span>
                         <AlbumArt
                           artworkUrl={track.artworkUrl}
                           alt={track.title}
-                          className="size-10 shrink-0 rounded"
+                          className="size-11 shrink-0 rounded"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-white">
@@ -352,9 +352,9 @@ export function ArtistPage({
                           e.stopPropagation();
                           onPlayAlbum(album);
                         }}
-                        className="absolute right-3.5 bottom-3.5 size-11 opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 focus-visible:opacity-100"
+                        className="absolute right-4 bottom-4 size-12 opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 focus-visible:opacity-100"
                       >
-                        <Play className="ml-0.5 size-4 fill-black text-black" />
+                        <Play className="ml-0.5 size-4.5 fill-black text-black" />
                       </IconButton>
                     </div>
                     <div className="min-w-0 space-y-0.5">

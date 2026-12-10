@@ -110,65 +110,65 @@ export function TopBar({
   ];
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 bg-transparent px-3 sm:px-4">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="flex h-15.5 shrink-0 items-center justify-between gap-3.5 bg-transparent px-3.5 sm:px-5">
+      <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
           onClick={onHomeClick}
-          className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-opacity hover:opacity-90"
+          className="flex items-center gap-2 rounded-lg px-2 py-1 text-left transition-opacity hover:opacity-90"
         >
-          <ListenLogo className="size-7" showWordmark />
+          <ListenLogo className="size-8" showWordmark />
         </button>
 
-        <div className="hidden items-center gap-0.5 sm:flex">
+        <div className="hidden items-center gap-1 sm:flex">
           <IconButton
             label="Voltar no histórico do navegador"
-            size="sm"
+            size="md"
             onClick={() => window.history.back()}
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft className="size-4.5" />
           </IconButton>
           <IconButton
             label="Avançar no histórico do navegador"
-            size="sm"
+            size="md"
             onClick={() => window.history.forward()}
           >
-            <ChevronRight className="size-4" />
+            <ChevronRight className="size-4.5" />
           </IconButton>
         </div>
       </div>
 
-      <div className="flex max-w-xl min-w-0 flex-1 items-center justify-center gap-2">
+      <div className="flex max-w-2xl min-w-0 flex-1 items-center justify-center gap-2.5">
         <IconButton
           label="Início"
           variant="surface"
           size="lg"
           onClick={onHomeClick}
         >
-          <Home className="size-4" />
+          <Home className="size-4.5" />
         </IconButton>
 
-        <div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-white/10 bg-surface px-3.5 transition-colors focus-within:border-white/30">
-          <Search className="size-4 shrink-0 text-zinc-400" />
+        <div className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-full border border-white/10 bg-surface px-4 transition-colors focus-within:border-white/30">
+          <Search className="size-4.5 shrink-0 text-zinc-400" />
           <input
             ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="O que você quer ouvir?"
-            className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder-zinc-500 outline-none"
+            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-zinc-500 outline-none"
           />
           {searchQuery ? (
             <IconButton
               label="Limpar busca"
               size="sm"
               onClick={onClearSearch}
-              className="size-6"
+              className="size-7"
             >
-              <X className="size-3.5" />
+              <X className="size-4" />
             </IconButton>
           ) : (
-            <kbd className="hidden rounded border border-white/10 bg-black/40 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400 md:inline">
+            <kbd className="hidden rounded border border-white/10 bg-black/40 px-2 py-0.5 text-2xs font-medium text-zinc-400 md:inline">
               Ctrl K
             </kbd>
           )}
@@ -176,31 +176,31 @@ export function TopBar({
             label="Explorar"
             size="sm"
             onClick={() => searchInputRef.current?.focus()}
-            className="size-6"
+            className="size-7"
           >
-            <Compass className="size-3.5" />
+            <Compass className="size-4" />
           </IconButton>
         </div>
       </div>
 
-      <div ref={menuRef} className="relative flex shrink-0 items-center gap-1.5">
+      <div ref={menuRef} className="relative flex shrink-0 items-center gap-2">
         {currentUser ? (
           <>
             <button
               type="button"
               onClick={() => setAccountMenuOpen((prev) => !prev)}
-              className="flex h-9 items-center gap-2 rounded-full border border-white/10 bg-surface pr-3 pl-1.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-[#1e1e24]"
+              className="flex h-10 items-center gap-2.5 rounded-full border border-white/10 bg-surface pr-3.5 pl-1.5 text-xs font-medium text-white transition-colors hover:border-white/20 hover:bg-[#1e1e24]"
             >
-              <span className="flex size-6 items-center justify-center rounded-full bg-white text-[10px] font-bold text-black">
+              <span className="flex size-7 items-center justify-center rounded-full bg-white text-2xs font-bold text-black">
                 {initials}
               </span>
-              <span className="hidden max-w-28 truncate md:inline">
+              <span className="hidden max-w-32 truncate md:inline">
                 {displayName}
               </span>
             </button>
 
             {accountMenuOpen && (
-              <div className="absolute top-11 right-0 z-50">
+              <div className="absolute top-12 right-0 z-50">
                 <UserProfileSidebar
                   user={{
                     name: displayName,
@@ -224,7 +224,7 @@ export function TopBar({
           <FlowButton
             type="button"
             variant="primary"
-            size="sm"
+            size="md"
             onClick={onOpenAuth}
           >
             Entrar

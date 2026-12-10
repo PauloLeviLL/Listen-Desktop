@@ -15,15 +15,15 @@ export interface FlowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 const SIZE_CLASSES: Record<FlowButtonSize, string> = {
-  sm: 'h-8 px-3.5 text-xs',
-  md: 'h-9 px-5 text-xs',
-  lg: 'h-11 px-7 text-sm',
+  sm: 'h-9 px-4 text-xs',
+  md: 'h-10 px-5.5 text-sm',
+  lg: 'h-12 px-7.5 text-base',
 };
 
 const ARROW_PADDING_CLASSES: Record<FlowButtonSize, string> = {
-  sm: 'px-8',
-  md: 'px-9',
-  lg: 'px-11',
+  sm: 'px-9',
+  md: 'px-10',
+  lg: 'px-12',
 };
 
 interface FlowVariantStyle {
@@ -104,9 +104,9 @@ export function FlowButton({
         <ArrowRight
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -left-5 z-9 size-3.5 shrink-0 fill-none opacity-0',
+            'pointer-events-none absolute -left-5 z-9 size-4 shrink-0 fill-none opacity-0',
             'transition-[left,opacity,stroke] duration-800 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
-            '[@media(hover:hover)]:group-hover:left-3 [@media(hover:hover)]:group-hover:opacity-100',
+            '[@media(hover:hover)]:group-hover:left-3.5 [@media(hover:hover)]:group-hover:opacity-100',
             'motion-reduce:hidden',
             style.arrow,
           )}
@@ -115,7 +115,7 @@ export function FlowButton({
 
       <span
         className={cn(
-          'relative z-1 inline-flex shrink-0 flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap leading-none',
+          'relative z-1 inline-flex shrink-0 flex-nowrap items-center justify-center gap-2 whitespace-nowrap leading-none',
           'transition-[transform,color] duration-800 ease-out',
           showArrows &&
             '-translate-x-1.5 [@media(hover:hover)]:group-hover:translate-x-1.5',
@@ -126,7 +126,7 @@ export function FlowButton({
         {loading && (
           <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
         )}
-        <span className="inline-flex shrink-0 flex-nowrap items-center gap-1.5 whitespace-nowrap">
+        <span className="inline-flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {label}
         </span>
       </span>
@@ -136,7 +136,7 @@ export function FlowButton({
         className={cn(
           'pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0',
           'transition-[width,height,opacity] duration-800 ease-[cubic-bezier(0.19,1,0.22,1)]',
-          '[@media(hover:hover)]:group-hover:h-115 [@media(hover:hover)]:group-hover:w-115 [@media(hover:hover)]:group-hover:opacity-100',
+          '[@media(hover:hover)]:group-hover:h-120 [@media(hover:hover)]:group-hover:w-120 [@media(hover:hover)]:group-hover:opacity-100',
           'motion-reduce:hidden',
           style.circle,
         )}
@@ -146,7 +146,7 @@ export function FlowButton({
         <ArrowRight
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute right-3 z-9 size-3.5 shrink-0 fill-none opacity-100',
+            'pointer-events-none absolute right-3.5 z-9 size-4 shrink-0 fill-none opacity-100',
             'transition-[right,opacity,stroke] duration-800 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
             '[@media(hover:hover)]:group-hover:-right-5 [@media(hover:hover)]:group-hover:opacity-0',
             'motion-reduce:hidden',

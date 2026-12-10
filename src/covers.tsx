@@ -7,7 +7,7 @@ interface AlbumArtProps {
   className?: string;
 }
 
-export function AlbumArt({ artworkUrl, alt, className = 'size-10 rounded' }: AlbumArtProps) {
+export function AlbumArt({ artworkUrl, alt, className = 'size-11 rounded-md' }: AlbumArtProps) {
   const normalizedUrl = artworkUrl || null;
   const [prevUrl, setPrevUrl] = useState<string | null>(normalizedUrl);
   const [src, setSrc] = useState<string | null>(normalizedUrl);
@@ -25,7 +25,7 @@ export function AlbumArt({ artworkUrl, alt, className = 'size-10 rounded' }: Alb
         aria-label={alt}
         className={`flex shrink-0 items-center justify-center border border-line bg-surface text-pale-slate ${className}`}
       >
-        <Disc3 className="size-4 opacity-70" />
+        <Disc3 className="size-5 opacity-75" />
       </div>
     );
   }

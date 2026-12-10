@@ -90,16 +90,16 @@ export function PlayerBar({
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
   return (
-    <footer className="shrink-0 bg-canvas px-2 pb-2">
-      <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-3 rounded-xl border border-white/10 bg-[#0d0d10] px-3 sm:gap-4 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+    <footer className="shrink-0 bg-canvas px-2.5 pb-2.5">
+      <div className="grid h-22 grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)_minmax(0,1fr)] items-center gap-3.5 rounded-xl border border-white/10 bg-[#0d0d10] px-3.5 sm:gap-4.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
           <AlbumArt
             artworkUrl={track?.artworkUrl}
             alt={track?.title ?? ''}
-            className="size-11 shrink-0 rounded-md sm:size-12"
+            className="size-12 shrink-0 rounded-md sm:size-13.5"
           />
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold text-white">
+            <div className="truncate text-sm font-semibold text-white">
               {track ? track.title : 'Nenhuma faixa tocando'}
             </div>
             <div className="truncate text-xs text-zinc-400">
@@ -109,63 +109,72 @@ export function PlayerBar({
           {track && !track.isLocal && (
             <IconButton
               label={isLiked ? 'Remover das curtidas' : 'Curtir faixa'}
+              size="md"
               active={isLiked}
               onClick={() => onToggleLike(track)}
             >
-              <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+              <Heart className={`size-4.5 ${isLiked ? 'fill-white text-white' : ''}`} />
             </IconButton>
           )}
         </div>
 
-        <div className="flex min-w-0 flex-col items-center gap-1.5">
-          <div className="flex items-center gap-2 sm:gap-3.5">
+        <div className="flex min-w-0 flex-col items-center gap-2">
+          <div className="flex items-center gap-2.5 sm:gap-4">
             <IconButton
               label={shuffle ? 'Ordem aleatória: ligada' : 'Ordem aleatória: desligada'}
+              size="md"
               active={shuffle}
               onClick={onToggleShuffle}
             >
-              <Shuffle className="size-4" />
+              <Shuffle className="size-4.5" />
             </IconButton>
             <IconButton
               label="Anterior"
+              size="md"
               disabled={!track}
               onClick={onPrev}
               className="text-zinc-200"
             >
-              <SkipBack className="size-4 fill-current" />
+              <SkipBack className="size-4.5 fill-current" />
             </IconButton>
             <button
               type="button"
               disabled={!track}
               aria-label={isPlaying ? 'Pausar' : 'Reproduzir'}
               onClick={onTogglePlayPause}
-              className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
+              className="grid size-10 shrink-0 place-items-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
             >
               {isPlaying ? (
-                <Pause className="size-4 fill-current" />
+                <Pause className="size-4.5 fill-current" />
               ) : (
-                <Play className="ml-0.5 size-4 fill-current" />
+                <Play className="ml-0.5 size-4.5 fill-current" />
               )}
             </button>
             <IconButton
               label="Próxima"
+              size="md"
               disabled={!track}
               onClick={onNext}
               className="text-zinc-200"
             >
-              <SkipForward className="size-4 fill-current" />
+              <SkipForward className="size-4.5 fill-current" />
             </IconButton>
-            <IconButton label={repeatLabel} active={repeat !== 'off'} onClick={onCycleRepeat}>
+            <IconButton
+              label={repeatLabel}
+              size="md"
+              active={repeat !== 'off'}
+              onClick={onCycleRepeat}
+            >
               {repeat === 'one' ? (
-                <Repeat1 className="size-4" />
+                <Repeat1 className="size-4.5" />
               ) : (
-                <Repeat className="size-4" />
+                <Repeat className="size-4.5" />
               )}
             </IconButton>
           </div>
 
-          <div className="flex w-full max-w-xl items-center gap-2">
-            <span className="w-9 text-right text-[11px] tabular-nums text-zinc-400">
+          <div className="flex w-full max-w-2xl items-center gap-2.5">
+            <span className="w-10 text-right text-xs tabular-nums text-zinc-400">
               {formatTime(clampedTime)}
             </span>
             <input
@@ -180,39 +189,41 @@ export function PlayerBar({
               onChange={(e) => onSeek(Number(e.currentTarget.value))}
               style={fillStyle(progress)}
             />
-            <span className="w-9 text-[11px] tabular-nums text-zinc-400">
+            <span className="w-10 text-xs tabular-nums text-zinc-400">
               {formatTime(maxDuration)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex items-center justify-end gap-1.5">
           <IconButton
             label="Detalhes da faixa atual"
+            size="md"
             active={panel === 'nowPlaying'}
             onClick={() => onTogglePanel('nowPlaying')}
           >
-            <MicVocal className="size-4" />
+            <MicVocal className="size-4.5" />
           </IconButton>
           <IconButton
             label="Fila de reprodução"
+            size="md"
             active={panel === 'queue'}
             onClick={() => onTogglePanel('queue')}
           >
-            <ListMusic className="size-4" />
+            <ListMusic className="size-4.5" />
           </IconButton>
           <span className="hidden md:inline-flex">
-            <IconButton label="Conectar a um dispositivo">
-              <Speaker className="size-4" />
+            <IconButton label="Conectar a um dispositivo" size="md">
+              <Speaker className="size-4.5" />
             </IconButton>
           </span>
-          <div className="ml-1 hidden items-center gap-1 sm:flex">
-            <IconButton label={muted ? 'Ativar som' : 'Silenciar'} onClick={onToggleMute}>
-              <VolumeIcon className="size-4" />
+          <div className="ml-1 hidden items-center gap-1.5 sm:flex">
+            <IconButton label={muted ? 'Ativar som' : 'Silenciar'} size="md" onClick={onToggleMute}>
+              <VolumeIcon className="size-4.5" />
             </IconButton>
             <input
               type="range"
-              className="range w-20 lg:w-24"
+              className="range w-24 lg:w-28"
               aria-label="Volume"
               min={0}
               max={100}
@@ -225,9 +236,10 @@ export function PlayerBar({
           <span className="hidden xl:inline-flex">
             <IconButton
               label={panel === null ? 'Mostrar painel lateral' : 'Ocultar painel lateral'}
+              size="md"
               onClick={onToggleSidebarPanel}
             >
-              <PanelRight className="size-4" />
+              <PanelRight className="size-4.5" />
             </IconButton>
           </span>
         </div>

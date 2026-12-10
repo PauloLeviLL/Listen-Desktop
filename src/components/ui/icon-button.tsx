@@ -13,9 +13,9 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 const ICON_SIZES: Record<IconButtonSize, string> = {
-  sm: 'size-7',
-  md: 'size-8',
-  lg: 'size-9',
+  sm: 'size-8',
+  md: 'size-9',
+  lg: 'size-10',
 };
 
 const ICON_VARIANTS: Record<IconButtonVariant, string> = {

@@ -1211,7 +1211,7 @@ export function App() {
       <audio ref={audioRef} preload="metadata" />
 
       {toast && (
-        <div className="fixed right-4 top-14 z-50 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-white shadow-lg">
+        <div className="fixed right-4 top-15.5 z-50 rounded-lg border border-line bg-surface px-4 py-2.5 text-xs font-medium text-white shadow-lg">
           {toast}
         </div>
       )}
@@ -1273,26 +1273,26 @@ export function App() {
         />
       </div>
 
-      <div className="relative z-10 flex min-h-0 flex-1 gap-2 px-2 pb-2">
+      <div className="relative z-10 flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
         <div
           className={`relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-canvas ${
-            activeArtist ? '-mt-14' : ''
+            activeArtist ? '-mt-15.5' : ''
           }`}
         >
           {activeAlbum ? (
-            <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
+            <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6 sm:p-7">
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-                <div className="flex min-w-0 flex-1 items-end gap-4">
+                <div className="flex min-w-0 flex-1 items-end gap-4.5">
                   <AlbumArt
                     artworkUrl={activeAlbum.artworkUrl}
                     alt={activeAlbum.title}
-                    className="size-28 shrink-0 rounded-lg shadow-lg"
+                    className="size-32 shrink-0 rounded-lg shadow-lg"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
                       Álbum
                     </p>
-                    <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-white">
+                    <h1 className="mt-1 truncate text-2xl font-bold tracking-tight text-white sm:text-3xl">
                       {activeAlbum.title}
                     </h1>
                     <p className="mt-1 text-sm text-pale-slate">
@@ -1320,7 +1320,7 @@ export function App() {
                         withArrow={false}
                         onClick={() => handleQueueShelf(activeAlbum.tracks)}
                       >
-                        <ListPlus className="size-3.5" />
+                        <ListPlus className="size-4" />
                         <span>Na fila</span>
                       </FlowButton>
                       <FlowButton
@@ -1344,7 +1344,7 @@ export function App() {
                     withArrow={false}
                     onClick={() => setActiveAlbum(null)}
                   >
-                    <X className="size-3.5" />
+                    <X className="size-4" />
                     <span>Voltar</span>
                   </FlowButton>
                 </div>
@@ -1355,7 +1355,7 @@ export function App() {
                   Nenhuma faixa encontrada neste álbum.
                 </p>
               ) : (
-                <div className="mt-4 space-y-1">
+                <div className="mt-4 space-y-1.5">
                   {activeAlbum.tracks.map((track, idx) => {
                     const key = getTrackKey(track);
                     const isCurrent = currentKey === key;
@@ -1363,14 +1363,14 @@ export function App() {
                     return (
                       <div
                         key={key}
-                        className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
+                        className={`flex items-center justify-between gap-2.5 rounded-lg p-2.5 transition-colors ${
                           isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => void playTrackItem(track, activeAlbum.tracks)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                         >
                           <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
                             {isCurrent && isPlaying ? '▶' : idx + 1}
@@ -1378,7 +1378,7 @@ export function App() {
                           <AlbumArt
                             artworkUrl={track.artworkUrl}
                             alt={track.title}
-                            className="size-10 rounded"
+                            className="size-11 rounded"
                           />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-medium text-white">
@@ -1398,7 +1398,7 @@ export function App() {
                           type="button"
                           title="Tocar a seguir"
                           onClick={() => handleQueueTrack(track, true)}
-                          className="rounded-md px-2 py-1 text-[11px] text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
+                          className="rounded-md px-2.5 py-1 text-xs text-pale-slate transition-colors hover:bg-gunmetal hover:text-white"
                         >
                           A seguir
                         </button>
@@ -1476,7 +1476,7 @@ export function App() {
               <WarpGradient
                 preset="tide"
                 grain={0.18}
-                className="pointer-events-none inset-x-0 -top-14 z-0 h-[calc(100%+3.5rem)]"
+                className="pointer-events-none inset-x-0 -top-15.5 z-0 h-[calc(100%+3.875rem)]"
               />
               <div className="relative z-10 flex min-h-full flex-col">
                 <CatalogFeed
