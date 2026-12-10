@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { Eye, EyeOff, Mail, User, X } from 'lucide-react';
 import {
+  getCurrentUser,
   loginUser,
   loginWithGoogle,
   registerUser,
   setStoredToken,
   type AuthResponse,
+  type AuthUser,
 } from '../services/listenApi.ts';
 import { ListenLogo } from './ListenLogo.tsx';
 
@@ -13,6 +18,7 @@ interface GoogleAccountsId {
   initialize: (config: {
     client_id: string;
     callback: (response: { credential?: string }) => void;
+    ux_mode?: 'popup' | 'redirect';
   }) => void;
   renderButton: (
     parent: HTMLElement,
@@ -33,6 +39,8 @@ declare global {
         id?: GoogleAccountsId;
       };
     };
+    __TAURI_INTERNALS__?: unknown;
+    __TAURI__?: unknown;
   }
 }
 
@@ -42,7 +50,56 @@ interface AuthModalProps {
   onAuthenticated: (auth: AuthResponse) => void;
 }
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000').replace(/\/+$/, '');
+const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
+  );
+}
+
+function decodeJwtPayload(token: string): Partial<AuthUser> & { sub?: string; name?: string } | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const json = atob(padded);
+    return JSON.parse(json) as Partial<AuthUser> & { sub?: string; name?: string };
+  } catch {
+    return null;
+  }
+}
+
+function extractAuthCallbackParams(rawUrl: string): { token: string | null; error: string | null } | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'listen:') return null;
+
+    const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+    const rawToken =
+      parsed.searchParams.get('token') ||
+      parsed.searchParams.get('accessToken') ||
+      hashParams.get('token') ||
+      hashParams.get('accessToken') ||
+      null;
+
+    const error =
+      parsed.searchParams.get('error')?.trim() ||
+      parsed.searchParams.get('error_description')?.trim() ||
+      hashParams.get('error')?.trim() ||
+      null;
+
+    return {
+      token: rawToken ? decodeURIComponent(rawToken).trim() : null,
+      error,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -53,7 +110,84 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const googleContainerRef = useRef<HTMLDivElement | null>(null);
+  const processedTokensRef = useRef<Set<string>>(new Set());
+  const rememberMeRef = useRef(rememberMe);
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    rememberMeRef.current = rememberMe;
+    onAuthenticatedRef.current = onAuthenticated;
+    onCloseRef.current = onClose;
+  }, [rememberMe, onAuthenticated, onClose]);
+
+  const isDesktopApp = isTauriRuntime();
+
+  const bringWindowToFront = useCallback(async () => {
+    try {
+      const appWindow = getCurrentWindow();
+      await appWindow.unminimize();
+      await appWindow.show();
+      await appWindow.setFocus();
+    } catch {
+      // Ignora se foco de janela não estiver disponível
+    }
+  }, []);
+
+  const handleDeepLinkUrl = useCallback(
+    async (rawUrl: string) => {
+      const params = extractAuthCallbackParams(rawUrl);
+      if (!params) return;
+
+      void bringWindowToFront();
+
+      if (params.error) {
+        setError(params.error);
+        setSubmitting(false);
+        return;
+      }
+
+      const token = params.token;
+      if (!token) {
+        setError('Retorno do Google sem token na URL.');
+        setSubmitting(false);
+        return;
+      }
+
+      if (processedTokensRef.current.has(token)) return;
+      processedTokensRef.current.add(token);
+
+      setSubmitting(true);
+      setError(null);
+      setStoredToken(token, rememberMeRef.current);
+
+      try {
+        const me = await getCurrentUser(token);
+        onAuthenticatedRef.current({ accessToken: token, user: me });
+        onCloseRef.current();
+      } catch {
+        const claims = decodeJwtPayload(token);
+        if (claims?.sub || claims?.email) {
+          const fallbackUser: AuthUser = {
+            id: claims.id || claims.sub || '',
+            email: claims.email || '',
+            displayName: claims.displayName || claims.name || claims.email || 'Usuário',
+          };
+          onAuthenticatedRef.current({ accessToken: token, user: fallbackUser });
+          onCloseRef.current();
+        } else {
+          processedTokensRef.current.delete(token);
+          setStoredToken(null, rememberMeRef.current);
+          setError('Token recebido, mas não foi possível validar a sessão na API.');
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [bringWindowToFront],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -66,54 +200,116 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   }, [open, onClose]);
 
   useEffect(() => {
-    if (!open || !GOOGLE_CLIENT_ID || !googleContainerRef.current) return;
+    if (!isDesktopApp) return;
+
+    let cancelled = false;
+    let unlistenFn: (() => void) | undefined;
+
+    void getCurrent()
+      .then((urls) => {
+        if (cancelled || !urls?.length) return;
+        for (const url of urls) {
+          void handleDeepLinkUrl(url);
+        }
+      })
+      .catch(() => {});
+
+    void onOpenUrl((urls: string[]) => {
+      if (cancelled) return;
+      for (const url of urls) {
+        void handleDeepLinkUrl(url);
+      }
+    })
+      .then((unlisten: () => void) => {
+        if (cancelled) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (unlistenFn) unlistenFn();
+    };
+  }, [isDesktopApp, handleDeepLinkUrl]);
+
+  useEffect(() => {
+    if (!open || isDesktopApp || !GOOGLE_CLIENT_ID || !googleContainerRef.current) return;
+
+    let cancelled = false;
 
     const mountGoogleButton = () => {
+      if (cancelled) return;
       const idApi = window.google?.accounts?.id;
-      if (!idApi || !googleContainerRef.current) return;
+      const container = googleContainerRef.current;
+      if (!idApi || !container) return;
 
-      googleContainerRef.current.innerHTML = '';
-      idApi.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: async (response) => {
-          if (!response.credential) {
-            setError('Google não retornou credencial válida.');
-            return;
-          }
-          setSubmitting(true);
-          setError(null);
-          try {
-            const auth = await loginWithGoogle(response.credential);
-            setStoredToken(auth.accessToken ?? null, rememberMe);
-            onAuthenticated(auth);
-            onClose();
-          } catch (err) {
-            setError(err instanceof Error ? err.message : 'Erro no login com Google');
-          } finally {
-            setSubmitting(false);
-          }
-        },
-      });
+      container.innerHTML = '';
 
-      idApi.renderButton(googleContainerRef.current, {
-        theme: 'filled_black',
-        size: 'large',
-        shape: 'pill',
-        width: 336,
-        text: 'continue_with',
-      });
+      try {
+        idApi.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          ux_mode: 'popup',
+          callback: async (response) => {
+            if (!response.credential) {
+              setError('O Google não retornou uma credencial válida.');
+              return;
+            }
+            setSubmitting(true);
+            setError(null);
+            try {
+              const auth = await loginWithGoogle(response.credential);
+              setStoredToken(auth.accessToken ?? null, rememberMe);
+              onAuthenticated(auth);
+              onClose();
+            } catch (err) {
+              setError(
+                err instanceof Error ? err.message : 'Erro no login com Google.',
+              );
+            } finally {
+              setSubmitting(false);
+            }
+          },
+        });
+
+        idApi.renderButton(container, {
+          theme: 'filled_black',
+          size: 'large',
+          shape: 'pill',
+          width: 336,
+          text: 'continue_with',
+        });
+      } catch {
+        setError('Não foi possível iniciar o botão do Google.');
+      }
     };
 
     if (window.google?.accounts?.id) {
       mountGoogleButton();
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
     const scriptId = 'google-gsi-script';
     const existing = document.getElementById(scriptId) as HTMLScriptElement | null;
+
+    const handleScriptError = () => {
+      if (!cancelled) {
+        setError('Falha ao carregar o serviço de login do Google.');
+      }
+    };
+
     if (existing) {
       existing.addEventListener('load', mountGoogleButton);
-      return () => existing.removeEventListener('load', mountGoogleButton);
+      existing.addEventListener('error', handleScriptError);
+      return () => {
+        cancelled = true;
+        existing.removeEventListener('load', mountGoogleButton);
+        existing.removeEventListener('error', handleScriptError);
+      };
     }
 
     const script = document.createElement('script');
@@ -122,10 +318,37 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     script.async = true;
     script.defer = true;
     script.onload = mountGoogleButton;
+    script.onerror = handleScriptError;
     document.body.appendChild(script);
-  }, [open, rememberMe, onAuthenticated, onClose]);
+
+    return () => {
+      cancelled = true;
+      script.onload = null;
+      script.onerror = null;
+    };
+  }, [open, isDesktopApp, rememberMe, onAuthenticated, onClose]);
 
   if (!open) return null;
+
+  const handleExternalGoogleLogin = async () => {
+    const targetUrl = `${API_BASE_URL}/api/auth/google/start`;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await openUrl(targetUrl);
+    } catch (err) {
+      const opened = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        setError(
+          err instanceof Error
+            ? `Falha ao abrir navegador: ${err.message}`
+            : `Falha ao abrir navegador: ${String(err)}`,
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -270,7 +493,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           </div>
         </form>
 
-        {GOOGLE_CLIENT_ID && (
+        {(isDesktopApp || GOOGLE_CLIENT_ID) && (
           <>
             <div className="my-5 flex w-full items-center gap-3">
               <span className="h-px flex-1 bg-white/10" />
@@ -280,8 +503,19 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               <span className="h-px flex-1 bg-white/10" />
             </div>
 
-            <div className="flex w-full justify-center">
-              <div ref={googleContainerRef} className="overflow-hidden rounded-full" />
+            <div className="flex w-full flex-col items-center gap-2">
+              {isDesktopApp ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleExternalGoogleLogin()}
+                  className="h-11 w-full max-w-84 rounded-full border border-white/15 bg-[#141418] text-xs font-semibold text-white transition-colors hover:bg-[#1E1E24] disabled:opacity-50"
+                >
+                  Continuar com Google no navegador
+                </button>
+              ) : (
+                <div ref={googleContainerRef} className="overflow-hidden rounded-full" />
+              )}
             </div>
           </>
         )}

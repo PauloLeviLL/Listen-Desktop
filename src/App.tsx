@@ -816,6 +816,92 @@ export function App() {
     [syncUserLibrary],
   );
 
+  useEffect(() => {
+    const isDesktop =
+      typeof window !== 'undefined' &&
+      ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+    if (!isDesktop) return;
+
+    let cancelled = false;
+    let unlistenDeepLink: (() => void) | undefined;
+    let unlistenCustomEvent: (() => void) | undefined;
+
+    const consumeAuthUrls = (urls?: string[] | null) => {
+      if (cancelled || !Array.isArray(urls)) return;
+
+      for (const rawUrl of urls) {
+        if (!rawUrl) continue;
+        console.log('[DEEP LINK url]', rawUrl);
+
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol !== 'listen:') continue;
+
+          const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+          const token =
+            parsed.searchParams.get('token')?.trim() ||
+            parsed.searchParams.get('accessToken')?.trim() ||
+            hashParams.get('token')?.trim() ||
+            hashParams.get('accessToken')?.trim();
+
+          if (!token) {
+            console.warn('[DEEP LINK] Sem token na URL:', rawUrl);
+            continue;
+          }
+
+          setStoredToken(token, true);
+          void getCurrentUser(token)
+            .then(async (profile) => {
+              if (cancelled) return;
+              await handleAuthenticated({ accessToken: token, user: profile });
+              setAuthModalOpen(false);
+              notify(`Bem-vindo, ${profile.displayName || profile.email}`);
+            })
+            .catch((err) => {
+              console.error('[DEEP LINK] Erro ao validar sessão:', err);
+            });
+          break;
+        } catch (err) {
+          console.error('[DEEP LINK] URL inválida:', rawUrl, err);
+        }
+      }
+    };
+
+    void Promise.all([
+      import('@tauri-apps/plugin-deep-link'),
+      import('@tauri-apps/api/event'),
+    ])
+      .then(async ([deepLinkMod, eventMod]) => {
+        if (cancelled) return;
+
+        const initialUrls = await deepLinkMod.getCurrent().catch(() => null);
+        console.log('[DEEP LINK getCurrent]', initialUrls);
+        consumeAuthUrls(initialUrls);
+
+        unlistenDeepLink = await deepLinkMod.onOpenUrl((urls) => {
+          console.log('[DEEP LINK onOpenUrl]', urls);
+          consumeAuthUrls(urls);
+        });
+
+        unlistenCustomEvent = await eventMod.listen<string[]>(
+          'listen-deep-link',
+          (event) => {
+            console.log('[DEEP LINK listen-deep-link]', event.payload);
+            consumeAuthUrls(event.payload);
+          },
+        );
+      })
+      .catch((err) => {
+        console.error('[DEEP LINK] Falha ao inicializar listeners:', err);
+      });
+
+    return () => {
+      cancelled = true;
+      if (unlistenDeepLink) unlistenDeepLink();
+      if (unlistenCustomEvent) unlistenCustomEvent();
+    };
+  }, [handleAuthenticated, notify]);
+
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setCurrentUser(null);

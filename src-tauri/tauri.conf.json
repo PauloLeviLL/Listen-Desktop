@@ -38,5 +38,14 @@
     "android": {
       "debugApplicationIdSuffix": ".debug"
     }
+  },
+  
+  "plugins": {
+  "deep-link": {
+    "mobile": [],
+    "desktop": {
+      "schemes": ["listen"]
+    }
   }
+}
 }
