@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  Edit3,
-  ListPlus,
-  Play,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ListPlus, Play, X } from 'lucide-react';
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
@@ -22,11 +13,12 @@ import {
   type PanelTab,
 } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
+import { PlaylistStudioPage } from './components/PlaylistStudioPage.tsx';
 import { TopBar } from './components/TopBar.tsx';
-import { FlowButton } from './components/ui/flow-button.tsx';
-import { IconButton } from './components/ui/icon-button.tsx';
+import { FlowButton } from './components/ui/flow-button';
+import { IconButton } from './components/ui/icon-button';
 import { WarpGradient } from './components/ui/warp-gradient.tsx';
-import { AlbumArt } from './covers.tsx';
+import { AlbumArt } from './covers';
 import {
   addTrackToPlaylist,
   clearPlaybackHistory,
@@ -67,7 +59,8 @@ import {
   type RecommendationShelf,
   type RecommendedAlbum,
   type RepeatMode,
-} from './services/listenApi.ts';
+} from './services/listenApi';
+import { setSavedPlaylistCover } from './services/playlistCoverStorage';
 
 const EMPTY_OVERVIEW: CatalogSearchOverview = {
   query: '',
@@ -119,9 +112,7 @@ export function App() {
 
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [activePlaylist, setActivePlaylist] = useState<PlaylistDetail | null>(null);
-  const [editingPlaylist, setEditingPlaylist] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editDescription, setEditDescription] = useState('');
+  const [creatingPlaylistPage, setCreatingPlaylistPage] = useState(false);
 
   const [queue, setQueue] = useState<CatalogTrack[]>([]);
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
@@ -259,6 +250,7 @@ export function App() {
             setActiveArtist(null);
             setIsArtistLoading(false);
             setActivePlaylist(null);
+            setCreatingPlaylistPage(false);
           }
         }
       } catch (err) {
@@ -488,7 +480,7 @@ export function App() {
       setIsArtistLoading(false);
       setActiveArtist(null);
       setActivePlaylist(null);
-      setEditingPlaylist(false);
+      setCreatingPlaylistPage(false);
       setSearchQuery('');
       setSearchOverview(EMPTY_OVERVIEW);
       setActiveAlbum({
@@ -519,7 +511,7 @@ export function App() {
       setError(null);
       setActiveAlbum(null);
       setActivePlaylist(null);
-      setEditingPlaylist(false);
+      setCreatingPlaylistPage(false);
       setSearchQuery('');
       setSearchOverview(EMPTY_OVERVIEW);
       setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? ''));
@@ -792,7 +784,7 @@ export function App() {
     setActiveArtist(null);
     setIsArtistLoading(false);
     setActivePlaylist(null);
-    setEditingPlaylist(false);
+    setCreatingPlaylistPage(false);
     if (value.trim().length < 2) {
       setSearchOverview(EMPTY_OVERVIEW);
       setSearchTracksLoading(false);
@@ -915,7 +907,7 @@ export function App() {
     setActiveArtist(null);
     setIsArtistLoading(false);
     setActivePlaylist(null);
-    setEditingPlaylist(false);
+    setCreatingPlaylistPage(false);
   }, []);
 
   const handleToggleLike = useCallback(
@@ -977,7 +969,7 @@ export function App() {
       setActiveAlbum(null);
       setActiveArtist(null);
       setActivePlaylist(null);
-      setEditingPlaylist(false);
+      setCreatingPlaylistPage(false);
       if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
         setAuthModalOpen(true);
         return;
@@ -987,21 +979,56 @@ export function App() {
     [currentUser],
   );
 
+  const handleOpenCreatePlaylistPage = useCallback(() => {
+    if (!currentUser || !getStoredToken()) {
+      setAuthModalOpen(true);
+      return;
+    }
+    artistRequestIdRef.current += 1;
+    setIsArtistLoading(false);
+    setActiveAlbum(null);
+    setActiveArtist(null);
+    setActivePlaylist(null);
+    setSearchQuery('');
+    setSearchOverview(EMPTY_OVERVIEW);
+    setCreatingPlaylistPage(true);
+  }, [currentUser]);
+
+  const handleCreatePlaylistFromStudio = useCallback(
+    async (name: string, coverUrl: string | null): Promise<PlaylistDetail | null> => {
+      if (!currentUser || !getStoredToken()) {
+        setAuthModalOpen(true);
+        return null;
+      }
+      const created = await createPlaylist(name);
+      if (coverUrl) {
+        setSavedPlaylistCover(created.id, coverUrl);
+      }
+      setPlaylists((prev) => [created, ...prev]);
+      const detail = await getPlaylistDetail(created.id);
+      setCreatingPlaylistPage(false);
+      setActivePlaylist(detail);
+      notify(`Playlist "${created.name}" criada`);
+      return detail;
+    },
+    [currentUser, notify],
+  );
+
   const handleCreatePlaylist = useCallback(
-    async (name: string, description?: string) => {
+    async (name: string) => {
       if (!currentUser || !getStoredToken()) {
         setAuthModalOpen(true);
         return;
       }
-      const created = await createPlaylist(name, description);
+      const created = await createPlaylist(name);
       setPlaylists((prev) => [created, ...prev]);
       const detail = await getPlaylistDetail(created.id);
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
+      setCreatingPlaylistPage(false);
       setActivePlaylist(detail);
-      setEditingPlaylist(false);
       notify(`Playlist "${created.name}" criada`);
     },
     [currentUser, notify],
@@ -1019,12 +1046,10 @@ export function App() {
       setIsArtistLoading(false);
       setActiveAlbum(null);
       setActiveArtist(null);
-      setEditingPlaylist(false);
+      setCreatingPlaylistPage(false);
       try {
         const detail = await getPlaylistDetail(playlistId);
         setActivePlaylist(detail);
-        setEditName(detail.name);
-        setEditDescription(detail.description ?? '');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erro ao abrir playlist');
       } finally {
@@ -1034,29 +1059,26 @@ export function App() {
     [currentUser],
   );
 
-  const handleSavePlaylistDetails = useCallback(async () => {
-    if (!activePlaylist || !editName.trim()) return;
-    const updatedSummary = await updatePlaylist(
-      activePlaylist.id,
-      editName.trim(),
-      editDescription.trim() || undefined,
-    );
-    setPlaylists((prev) =>
-      prev.map((p) => (p.id === updatedSummary.id ? updatedSummary : p)),
-    );
-    setActivePlaylist((prev) =>
-      prev
-        ? {
-            ...prev,
-            name: updatedSummary.name,
-            description: updatedSummary.description,
-            updatedAtUtc: updatedSummary.updatedAtUtc,
-          }
-        : null,
-    );
-    setEditingPlaylist(false);
-    notify('Playlist atualizada');
-  }, [activePlaylist, editDescription, editName, notify]);
+  const handleUpdatePlaylistStudio = useCallback(
+    async (playlistId: string, name: string, coverUrl: string | null) => {
+      const updatedSummary = await updatePlaylist(playlistId, name);
+      setSavedPlaylistCover(playlistId, coverUrl);
+      setPlaylists((prev) =>
+        prev.map((p) => (p.id === updatedSummary.id ? updatedSummary : p)),
+      );
+      setActivePlaylist((prev) =>
+        prev && prev.id === playlistId
+          ? {
+              ...prev,
+              name: updatedSummary.name,
+              updatedAtUtc: updatedSummary.updatedAtUtc,
+            }
+          : prev,
+      );
+      notify('Playlist atualizada');
+    },
+    [notify],
+  );
 
   const handleMovePlaylistTrack = useCallback(
     async (index: number, direction: -1 | 1) => {
@@ -1079,14 +1101,19 @@ export function App() {
     [activePlaylist],
   );
 
-  const handleDeleteActivePlaylist = useCallback(async () => {
-    if (!activePlaylist) return;
-    await deletePlaylist(activePlaylist.id);
-    setPlaylists((prev) => prev.filter((p) => p.id !== activePlaylist.id));
-    setActivePlaylist(null);
-    setEditingPlaylist(false);
-    notify('Playlist excluída');
-  }, [activePlaylist, notify]);
+  const handleDeletePlaylistById = useCallback(
+    async (playlistId: string) => {
+      await deletePlaylist(playlistId);
+      setSavedPlaylistCover(playlistId, null);
+      setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      if (activePlaylist?.id === playlistId) {
+        setActivePlaylist(null);
+      }
+      setCreatingPlaylistPage(false);
+      notify('Playlist excluída');
+    },
+    [activePlaylist?.id, notify],
+  );
 
   const handleAddTrackToPlaylist = useCallback(
     async (playlistId: string, track: CatalogTrack) => {
@@ -1157,6 +1184,7 @@ export function App() {
       setActiveAlbum(null);
       setActiveArtist(null);
       setActivePlaylist(null);
+      setCreatingPlaylistPage(false);
       setSidebarFilter('Locais');
       void playTrackItem(imported[0], imported);
     },
@@ -1217,7 +1245,7 @@ export function App() {
             setActiveArtist(null);
             setIsArtistLoading(false);
             setActivePlaylist(null);
-            setEditingPlaylist(false);
+            setCreatingPlaylistPage(false);
             setIsLoading(false);
             setSection('Tudo');
           }}
@@ -1227,6 +1255,7 @@ export function App() {
             setActiveAlbum(null);
             setActiveArtist(null);
             setActivePlaylist(null);
+            setCreatingPlaylistPage(false);
             setSection('Curtidas');
           }}
           onOpenHistory={() => {
@@ -1235,6 +1264,7 @@ export function App() {
             setActiveAlbum(null);
             setActiveArtist(null);
             setActivePlaylist(null);
+            setCreatingPlaylistPage(false);
             setSection('Histórico');
           }}
           onToggleLibrary={() => setLibraryOpen((prev) => !prev)}
@@ -1415,197 +1445,32 @@ export function App() {
               onQueueTrack={handleQueueTrack}
               onToggleLike={(track) => void handleToggleLike(track)}
             />
-          ) : activePlaylist ? (
-            <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6">
-              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium uppercase tracking-wider text-pale-slate">
-                    Playlist
-                  </p>
-                  {editingPlaylist ? (
-                    <div className="mt-2 max-w-md space-y-2">
-                      <input
-                        type="text"
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        placeholder="Nome da playlist"
-                        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-sm text-white outline-none focus:border-white/40"
-                      />
-                      <input
-                        type="text"
-                        value={editDescription}
-                        onChange={(e) => setEditDescription(e.target.value)}
-                        placeholder="Descrição (opcional)"
-                        className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-pale-slate outline-none focus:border-white/40"
-                      />
-                      <div className="flex items-center gap-2">
-                        <FlowButton
-                          type="button"
-                          variant="primary"
-                          size="sm"
-                          withArrow={false}
-                          onClick={() => void handleSavePlaylistDetails()}
-                        >
-                          <Check className="size-3.5" />
-                          <span>Salvar</span>
-                        </FlowButton>
-                        <FlowButton
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          withArrow={false}
-                          onClick={() => setEditingPlaylist(false)}
-                        >
-                          <X className="size-3.5" />
-                          <span>Cancelar</span>
-                        </FlowButton>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <h1 className="mt-1 text-2xl font-bold tracking-tight text-white">
-                        {activePlaylist.name}
-                      </h1>
-                      {activePlaylist.description && (
-                        <p className="mt-1 text-sm text-pale-slate">
-                          {activePlaylist.description}
-                        </p>
-                      )}
-                    </>
-                  )}
-                  <p className="mt-2 text-xs text-pale-slate">
-                    {activePlaylist.tracks.length}{' '}
-                    {activePlaylist.tracks.length === 1 ? 'faixa' : 'faixas'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {activePlaylist.tracks.length > 0 && (
-                    <FlowButton
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      withArrow={false}
-                      onClick={() =>
-                        void playTrackItem(activePlaylist.tracks[0], activePlaylist.tracks)
-                      }
-                    >
-                      <Play className="size-3.5 fill-black" />
-                      <span>Tocar</span>
-                    </FlowButton>
-                  )}
-                  <FlowButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    withArrow={false}
-                    onClick={() => {
-                      setEditName(activePlaylist.name);
-                      setEditDescription(activePlaylist.description ?? '');
-                      setEditingPlaylist((prev) => !prev);
-                    }}
-                  >
-                    <Edit3 className="size-3.5" />
-                    <span>Editar</span>
-                  </FlowButton>
-                  <FlowButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    withArrow={false}
-                    onClick={() => void handleDeleteActivePlaylist()}
-                  >
-                    <Trash2 className="size-3.5" />
-                    <span>Excluir</span>
-                  </FlowButton>
-                </div>
-              </div>
-
-              {activePlaylist.tracks.length === 0 ? (
-                <p className="py-12 text-center text-sm text-pale-slate">
-                  Esta playlist ainda não tem faixas.
-                </p>
-              ) : (
-                <div className="mt-4 space-y-1">
-                  {activePlaylist.tracks.map((track, idx) => {
-                    const key = getTrackKey(track);
-                    const isCurrent = currentKey === key;
-                    return (
-                      <div
-                        key={key}
-                        className={`flex items-center justify-between gap-2 rounded-lg p-2 transition-colors ${
-                          isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void playTrackItem(track, activePlaylist.tracks)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          <span className="w-6 text-center text-xs tabular-nums text-pale-slate">
-                            {idx + 1}
-                          </span>
-                          <AlbumArt
-                            artworkUrl={track.artworkUrl}
-                            alt={track.title}
-                            className="size-10 rounded"
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-white">
-                              {track.title}
-                            </span>
-                            <span
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleOpenArtist(track.artist);
-                              }}
-                              className="block truncate text-xs text-pale-slate hover:text-white hover:underline"
-                            >
-                              {track.artist}
-                            </span>
-                          </span>
-                        </button>
-
-                        <span className="text-xs tabular-nums text-pale-slate">
-                          {formatTime(track.durationSeconds)}
-                        </span>
-
-                        <IconButton
-                          label="Mover para cima"
-                          size="sm"
-                          disabled={idx === 0}
-                          onClick={() => void handleMovePlaylistTrack(idx, -1)}
-                        >
-                          <ArrowUp className="size-4" />
-                        </IconButton>
-                        <IconButton
-                          label="Mover para baixo"
-                          size="sm"
-                          disabled={idx === activePlaylist.tracks.length - 1}
-                          onClick={() => void handleMovePlaylistTrack(idx, 1)}
-                        >
-                          <ArrowDown className="size-4" />
-                        </IconButton>
-                        <IconButton
-                          label="Adicionar à fila"
-                          size="sm"
-                          onClick={() => handleQueueTrack(track, false)}
-                        >
-                          <ListPlus className="size-4" />
-                        </IconButton>
-                        <IconButton
-                          label="Remover da playlist"
-                          size="sm"
-                          onClick={() => void handleRemoveTrackFromPlaylist(track)}
-                        >
-                          <Trash2 className="size-4" />
-                        </IconButton>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </main>
+          ) : activePlaylist || creatingPlaylistPage ? (
+            <PlaylistStudioPage
+              key={activePlaylist?.id ?? (creatingPlaylistPage ? 'draft' : 'none')}
+              playlist={activePlaylist}
+              draftMode={creatingPlaylistPage}
+              trendingTracks={trendingTracks}
+              likedTracks={likedTracks}
+              currentTrackKey={currentKey}
+              isPlaying={isPlaying}
+              onBack={() => {
+                setActivePlaylist(null);
+                setCreatingPlaylistPage(false);
+              }}
+              onCreatePlaylist={handleCreatePlaylistFromStudio}
+              onUpdatePlaylistName={handleUpdatePlaylistStudio}
+              onDeletePlaylist={handleDeletePlaylistById}
+              onAddTrack={(playlistId, track) =>
+                handleAddTrackToPlaylist(playlistId, track)
+              }
+              onRemoveTrack={handleRemoveTrackFromPlaylist}
+              onMoveTrack={handleMovePlaylistTrack}
+              onPlayTrack={(track, list) => void playTrackItem(track, list)}
+              onQueueTrack={handleQueueTrack}
+              onSelectArtist={(name) => void handleOpenArtist(name)}
+              onNotify={notify}
+            />
           ) : (
             <div className="relative min-h-0 flex-1 overflow-y-auto bg-canvas">
               <WarpGradient
@@ -1671,9 +1536,11 @@ export function App() {
               setActiveAlbum(null);
               setActiveArtist(null);
               setActivePlaylist(null);
+              setCreatingPlaylistPage(false);
               setSection('Curtidas');
             }}
             onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
+            onOpenCreatePlaylistPage={handleOpenCreatePlaylistPage}
             onCreatePlaylist={handleCreatePlaylist}
             onFocusSearch={() => searchInputRef.current?.focus()}
             onImportLocalFiles={handleImportLocalFiles}

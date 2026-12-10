@@ -47,6 +47,7 @@ interface LibraryDockProps {
   onSelectFilter: (filter: SidebarFilter | null) => void;
   onOpenLikesTab: () => void;
   onSelectPlaylist: (playlistId: string) => void;
+  onOpenCreatePlaylistPage: () => void;
   onCreatePlaylist: (name: string, description?: string) => Promise<void>;
   onFocusSearch: () => void;
   onImportLocalFiles: (files: FileList) => void;
@@ -67,6 +68,7 @@ export function LibraryDock({
   onSelectFilter,
   onOpenLikesTab,
   onSelectPlaylist,
+  onOpenCreatePlaylistPage,
   onCreatePlaylist,
   onFocusSearch,
   onImportLocalFiles,
@@ -75,7 +77,6 @@ export function LibraryDock({
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newName, setNewName] = useState('');
-  const [newDescription, setNewDescription] = useState('');
   const [savingPlaylist, setSavingPlaylist] = useState(false);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -90,9 +91,8 @@ export function LibraryDock({
     if (!newName.trim()) return;
     setSavingPlaylist(true);
     try {
-      await onCreatePlaylist(newName.trim(), newDescription.trim() || undefined);
+      await onCreatePlaylist(newName.trim());
       setNewName('');
-      setNewDescription('');
       setCreatingPlaylist(false);
       setCreateMenuOpen(false);
     } finally {
@@ -147,8 +147,10 @@ export function LibraryDock({
               <button
                 type="button"
                 onClick={() => {
-                  setCreateMenuOpen((prev) => !prev);
+                  setCreateMenuOpen(false);
                   setCreatingPlaylist(false);
+                  onToggleExpanded(false);
+                  onOpenCreatePlaylistPage();
                 }}
                 className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[#1e1e24] px-2.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/20 hover:bg-[#282830] hover:text-white"
               >
@@ -172,7 +174,11 @@ export function LibraryDock({
                 <div className="space-y-0.5">
                   <button
                     type="button"
-                    onClick={() => setCreatingPlaylist(true)}
+                    onClick={() => {
+                      setCreateMenuOpen(false);
+                      onToggleExpanded(false);
+                      onOpenCreatePlaylistPage();
+                    }}
                     className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/6"
                   >
                     <span className="grid size-8 shrink-0 place-items-center rounded-full border border-white/10 bg-panel">
@@ -183,7 +189,7 @@ export function LibraryDock({
                         Playlist
                       </span>
                       <span className="block truncate text-[11px] text-zinc-400">
-                        Crie uma playlist com músicas
+                        Abrir página de criação de playlist
                       </span>
                     </span>
                   </button>
@@ -220,13 +226,6 @@ export function LibraryDock({
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="Nome da playlist"
-                    className="h-8 w-full rounded border border-white/10 bg-panel px-2.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
-                  />
-                  <input
-                    type="text"
-                    value={newDescription}
-                    onChange={(e) => setNewDescription(e.target.value)}
-                    placeholder="Descrição (opcional)"
                     className="h-8 w-full rounded border border-white/10 bg-panel px-2.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
                   />
                   <div className="flex justify-end gap-1.5">
@@ -452,9 +451,10 @@ export function LibraryDock({
 
           <DockItem
             onClick={() => {
-              onToggleExpanded(true);
-              setCreateMenuOpen(true);
-              setCreatingPlaylist(true);
+              setCreateMenuOpen(false);
+              setCreatingPlaylist(false);
+              onToggleExpanded(false);
+              onOpenCreatePlaylistPage();
             }}
             className="aspect-square rounded-full border border-white/10 bg-[#1a1a1f] text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
           >
