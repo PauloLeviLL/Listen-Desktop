@@ -17,18 +17,47 @@ export interface FlowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 const SIZE_CLASSES: Record<FlowButtonSize, string> = {
   sm: 'h-8 px-4 text-xs',
   md: 'h-9 px-5 text-xs',
-  lg: 'h-10 px-6 text-sm',
+  lg: 'h-11 px-7 text-sm',
 };
 
-const VARIANT_CLASSES: Record<FlowButtonVariant, string> = {
-  primary:
-    'border border-white bg-white text-black hover:border-zinc-200 hover:bg-zinc-200 hover:text-black active:bg-zinc-300',
-  secondary:
-    'border border-white/15 bg-surface text-white hover:border-white/30 hover:bg-[#222228] hover:text-white active:bg-[#2a2a32]',
-  outline:
-    'border border-white/25 bg-transparent text-white hover:border-white/50 hover:bg-white/[0.06] hover:text-white active:bg-white/[0.12]',
-  ghost:
-    'border border-transparent bg-transparent text-zinc-300 hover:bg-white/[0.08] hover:text-white active:bg-white/[0.14]',
+const ARROW_PADDING_CLASSES: Record<FlowButtonSize, string> = {
+  sm: 'px-8',
+  md: 'px-9',
+  lg: 'px-11',
+};
+
+interface FlowVariantStyle {
+  button: string;
+  arrow: string;
+  circle: string;
+  textHover: string;
+}
+
+const VARIANT_STYLES: Record<FlowButtonVariant, FlowVariantStyle> = {
+  primary: {
+    button: 'border border-white/85 bg-white text-[#111111] hover:border-transparent',
+    arrow: 'stroke-[#111111] group-hover:stroke-white',
+    circle: 'bg-[#111111]',
+    textHover: '[@media(hover:hover)]:group-hover:text-white',
+  },
+  secondary: {
+    button: 'border border-white/20 bg-surface text-white hover:border-transparent',
+    arrow: 'stroke-white group-hover:stroke-[#111111]',
+    circle: 'bg-white',
+    textHover: '[@media(hover:hover)]:group-hover:text-[#111111]',
+  },
+  outline: {
+    button: 'border border-white/30 bg-transparent text-white hover:border-transparent',
+    arrow: 'stroke-white group-hover:stroke-[#111111]',
+    circle: 'bg-white',
+    textHover: '[@media(hover:hover)]:group-hover:text-[#111111]',
+  },
+  ghost: {
+    button: 'border border-transparent bg-transparent text-zinc-300 hover:border-transparent',
+    arrow: 'stroke-zinc-300 group-hover:stroke-white',
+    circle: 'bg-white/[0.12]',
+    textHover: '[@media(hover:hover)]:group-hover:text-white',
+  },
 };
 
 export function FlowButton({
@@ -38,13 +67,15 @@ export function FlowButton({
   size = 'md',
   loading = false,
   disabled = false,
-  withArrow = false,
+  withArrow = true,
   type = 'button',
   className,
   ...props
 }: FlowButtonProps) {
   const isDisabled = disabled || loading;
   const label = children ?? text ?? 'Continuar';
+  const style = VARIANT_STYLES[variant];
+  const showArrows = withArrow && !loading;
 
   return (
     <button
@@ -52,25 +83,69 @@ export function FlowButton({
       disabled={isDisabled}
       aria-busy={loading || undefined}
       className={cn(
-        'group inline-flex shrink-0 items-center justify-center gap-2 rounded-full font-semibold tracking-[0.04em] select-none',
-        'transition-[background-color,border-color,color,opacity] duration-150 ease-out',
+        'group relative inline-flex shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full font-semibold select-none',
+        'transition-all duration-[600ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+        'active:scale-[0.96]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70',
         'disabled:pointer-events-none disabled:opacity-40',
-        'motion-reduce:transition-none',
+        'motion-reduce:transition-none motion-reduce:active:scale-100',
         SIZE_CLASSES[size],
-        VARIANT_CLASSES[variant],
+        showArrows && ARROW_PADDING_CLASSES[size],
+        style.button,
         className,
       )}
       {...props}
     >
-      {loading && <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
-      <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
-        {label}
-      </span>
-      {withArrow && !loading && (
+      {showArrows && (
         <ArrowRight
           aria-hidden="true"
-          className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
+          className={cn(
+            'pointer-events-none absolute -left-5 z-[9] size-3.5 fill-none opacity-0',
+            'transition-all duration-[800ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+            '[@media(hover:hover)]:group-hover:left-3 [@media(hover:hover)]:group-hover:opacity-100',
+            'motion-reduce:hidden',
+            style.arrow,
+          )}
+        />
+      )}
+
+      <span
+        className={cn(
+          'relative z-[1] inline-flex items-center justify-center gap-2 whitespace-nowrap',
+          'transition-all duration-[800ms] ease-out',
+          showArrows &&
+            '-translate-x-1.5 [@media(hover:hover)]:group-hover:translate-x-1.5',
+          'motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0',
+          style.textHover,
+        )}
+      >
+        {loading && (
+          <Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+        )}
+        <span>{label}</span>
+      </span>
+
+      <span
+        aria-hidden="true"
+        className={cn(
+          'pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0',
+          'transition-all duration-[800ms] ease-[cubic-bezier(0.19,1,0.22,1)]',
+          '[@media(hover:hover)]:group-hover:h-[260px] [@media(hover:hover)]:group-hover:w-[260px] [@media(hover:hover)]:group-hover:opacity-100',
+          'motion-reduce:hidden',
+          style.circle,
+        )}
+      />
+
+      {showArrows && (
+        <ArrowRight
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute right-3 z-[9] size-3.5 fill-none opacity-100',
+            'transition-all duration-[800ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+            '[@media(hover:hover)]:group-hover:-right-5 [@media(hover:hover)]:group-hover:opacity-0',
+            'motion-reduce:hidden',
+            style.arrow,
+          )}
         />
       )}
     </button>
