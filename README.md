@@ -1,50 +1,48 @@
 # Listen-Desktop
 
-Interface web/desktop da plataforma **Listen**, construída com **React**, **TypeScript** e **Tailwind CSS**, com animações via **Framer Motion**, ícones **Lucide React** e integração completa com o **Listen-Api**.
+Aplicação desktop e web do **Listen**, construída com **React**, **TypeScript**, **Vite**, **Tailwind CSS** e **Tauri v2**, com animações via **Framer Motion**, ícones **Lucide React** e integração com o **Listen-Api**.
 
-## Sumário
+## Arquitetura e Responsabilidades
 
-- [Visão Geral](#visão-geral)
-- [Tecnologias e Dependências](#tecnologias-e-dependências)
-- [Estrutura do Projeto](#estrutura-do-projeto)
-- [Funcionalidades Principais](#funcionalidades-principais)
-- [Desafios Enfrentados e Soluções](#desafios-enfrentados-e-soluções)
-- [Salvar no GitHub](#salvar-no-github)
-
-## Visão Geral
-
-O **Listen-Desktop** entrega uma experiência de player musical em modo escuro minimalista (`#0f0f10`, `#1c1c20` e superfícies com vidro fosco/bordas sutis), reunindo descoberta de catálogo, busca em tempo real via SSE, visualização de álbuns e páginas de artistas, painel lateral de **Tocando Agora** (com letras sincronizadas/estáticas e fila), biblioteca local/remota, playlists e autenticação.
-
-## Tecnologias e Dependências
-
-- **Frontend:** React + TypeScript
-- **Estilização:** Tailwind CSS (com utilitários de superfície escura, vidro líquido sutil e gradientes de fundo)
-- **Animações e Ícones:** `framer-motion` e `lucide-react`
-- **Reprodução de Mídia:** HTML5 `<audio>` controlado por refs, atalhos de teclado (`Space`, `M`, `ArrowLeft`/`ArrowRight`, `Ctrl+K`) e integração com `navigator.mediaSession`
+- **Listen-Desktop:** Interface de usuário em modo escuro minimalista, reprodução de áudio (`<audio>`, fila, histórico, letras, biblioteca local/remota, playlists), fluxo de autenticação (e-mail/senha, login Google na web e deep link `listen://` no Tauri) e empacotamento desktop com Tauri.
+- **Listen-Api:** Backend em .NET 11 responsável por autenticação/JWT, persistência no PostgreSQL via EF Core, catálogo/busca (incluindo SSE), páginas de artistas, recomendações, streams de áudio e letras.
+- A comunicação entre os dois projetos ocorre pelos endpoints HTTP/SSE da API e pelo esquema de URL `listen://` no retorno do OAuth Google no desktop.
 
 ## Estrutura do Projeto
 
-- `public/listen-logo.png` — Logotipo oficial circular do Listen utilizado na interface e no modal de autenticação.
-- `src/App.tsx` — Estado global da aplicação, controle de reprodução, fila, histórico, curtidas, playlists, sessão persistida, busca SSE e carregamento de letras.
-- `src/components/TopBar.tsx` — Barra superior com logo `ListenLogo`, navegação, campo de busca com atalho `Ctrl+K` e menu suspenso de perfil do usuário.
-- `src/components/ui/menu.tsx` — Componente `UserProfileSidebar` animado com `framer-motion` para ações rápidas da conta e logout.
-- `src/components/ListenLogo.tsx` — Componente reutilizável da logo com fallback seguro caso a imagem falhe ao carregar.
-- `src/components/AuthModal.tsx` — Modal de login e cadastro (e-mail/senha e integração Google) com `ListenLogo`.
-- `src/components/CatalogFeed.tsx` — Feed principal de tendências, recomendações, álbuns e resultados de busca (faixas, álbuns e artistas).
-- `src/components/ArtistPage.tsx` — Página dedicada do artista com banner, avatar, top faixas, álbuns, singles e artistas relacionados.
-- `src/components/NowPlayingPanel.tsx` — Painel lateral para letras (com clique para buscar o trecho na linha do tempo), fila e detalhes da faixa atual.
-- `src/components/LibraryDock.tsx` e `src/components/PlayerBar.tsx` — Dock da biblioteca/arquivos locais e barra inferior de controle de áudio.
+- `public/listen-logo.png` e `public/favicon.svg` — Identidade visual estática do aplicativo.
+- `.env.example` — Modelo de variáveis públicas do frontend (nunca coloque segredos aqui).
+- `src/App.tsx` — Estado principal da aplicação, reprodução, fila, histórico, curtidas, playlists, sessão, busca SSE e letras.
+- `src/hooks/useAudioEngine.ts` e `src/hooks/useListenPlayer.ts` — Controle de áudio e estado do player.
+- `src/services/listenApi.ts` e `src/services/playlistCoverStorage.ts` — Comunicação com a API e armazenamento local de capas de playlist.
+- `src/components/` — Telas e componentes de domínio (`TopBar`, `CatalogFeed`, `ArtistPage`, `PlaylistStudioPage`, `NowPlayingPanel`, `PlayerBar`, `LibraryDock`, `AuthModal`, `ListenLogo`, `HeroAurora`, `IconButton`).
+- `src/components/ui/` — Componentes visuais e animações (`auth-page`, `dock`, `flow-button`, `icon-button`, `menu`, `warp-gradient`).
+- `src-tauri/` — Configuração do Tauri (`tauri.conf.json` com CSP e deep link `listen`), permissões (`capabilities/default.json`), ícones e código Rust (`src/main.rs`, `src/lib.rs`).
 
-## Funcionalidades Principais
+## Configuração do Ambiente e Segurança
 
-- **Busca progressiva em streaming (SSE):** Atualiza faixas, álbuns e artistas conforme os eventos chegam do backend, com fallback para `searchCatalogOverview` e descarte de respostas antigas via `searchRequestIdRef` e `AbortController`.
-- **Letras na faixa atual:** Busca letras da faixa em reprodução (`getTrackLyrics`) e permite avançar/voltar para o segundo exato ao clicar em uma linha sincronizada.
-- **Biblioteca, Playlists e Histórico:** Curtir faixas, criar/editar/excluir/reordenar playlists, importar arquivos de áudio locais (`FileList`) e salvar/retomar a sessão de reprodução.
-- **Identidade visual e navegação:** Menu de perfil na `TopBar` com acesso direto a Curtidas, Histórico, Biblioteca, Busca e Sair da conta, além da logo `ListenLogo` na barra superior e no `AuthModal`.
+- Variáveis prefixadas com `VITE_` são incorporadas ao bundle do frontend — mantenha apenas dados públicos:
+  - `VITE_API_BASE_URL` (pública): URL base da API (ex.: `http://localhost:5000`).
+  - `VITE_GOOGLE_CLIENT_ID` (pública, quando aplicável): Client ID público do Google OAuth para o fluxo web.
+- Nunca coloque `Auth__JwtSecret`, `Auth__GoogleClientSecret` ou strings de conexão de banco no `Listen-Desktop` ou em arquivos `.env*` versionados.
+- `src-tauri/tauri.conf.json` define a Content Security Policy (`csp`) para restringir origens mantendo o player, imagens, API e fluxo Google/deep link funcionais.
 
-## Desafios Enfrentados e Soluções
+## Comandos Frequentes
 
-1. **Erro do React (`react-hooks/set-state-in-effect`) em `App.tsx`:** Chamar `setActiveLyrics([])` de forma síncrona dentro do `useEffect` gerava aviso/erro de renderizações em cascata. Solução: armazenar `{ trackKey, lines }` em `lyricsState` e derivar `activeLyrics` durante o render comparando `lyricsState.trackKey === currentKey`.
-2. **Erros de TypeScript no `UserProfileSidebar` (`menu.tsx`):** Referência a `@/lib/utils` inexistente no padrão de imports do projeto e inferência de `type: string` em variantes de transição do `framer-motion`. Solução: compor classes diretamente sem dependência ausente de `@/lib/utils` e tipar o spring com `type: 'spring' as const` e `Variants`.
-3. **Carregamento da logo (`ListenLogo`):** Divergência inicial no nome do arquivo dentro de `public/` fazia o `<img>` cair no fallback textual. Solução: padronizar `public/listen-logo.png`, adicionar `onError` com fallback visual e reutilizar o componente no `TopBar` e no `AuthModal`.
-4. **Condições de corrida em buscas e troca de rotas:** Trocar de busca, álbum, artista ou playlist rapidamente podia fazer requisições anteriores sobrescreverem o estado atual. Solução: controlar `AbortController` e contadores de requisição (`searchRequestIdRef`, `artistRequestIdRef`) em cada transição.
+```powershell
+# Instalar dependências
+npm install
+
+# Rodar frontend em desenvolvimento (Vite)
+npm run dev
+
+# Rodar aplicativo desktop em desenvolvimento (Tauri + Vite)
+npm run tauri:dev
+
+# Checar tipagem TypeScript e lint
+npm run typecheck
+npm run lint
+
+# Gerar build de produção do frontend e instalador desktop
+npm run build
+npm run tauri:build

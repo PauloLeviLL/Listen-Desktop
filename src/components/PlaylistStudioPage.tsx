@@ -358,7 +358,7 @@ export function PlaylistStudioPage({
             <span>Voltar</span>
           </button>
 
-          <span className="text-[11px] font-medium uppercase tracking-widest text-zinc-500">
+          <span className="text-2xs font-medium uppercase tracking-widest text-zinc-500">
             {isNewMode ? 'Criar playlist' : 'Gerenciar playlist'}
           </span>
         </div>
@@ -375,7 +375,7 @@ export function PlaylistStudioPage({
               ) : (
                 <div className="flex size-full flex-col items-center justify-center gap-2 bg-[#111115] text-zinc-400">
                   <ListMusic className="size-10 text-zinc-300" />
-                  <span className="text-[11px] font-medium text-zinc-500">
+                  <span className="text-2xs font-medium text-zinc-500">
                     Capa Listen
                   </span>
                 </div>
