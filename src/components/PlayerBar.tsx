@@ -22,8 +22,8 @@ import {
   type CatalogTrack,
   type RepeatMode,
 } from '../services/listenApi.ts';
-import { IconButton } from './IconButton.tsx';
 import type { PanelTab } from './NowPlayingPanel.tsx';
+import { IconButton } from './ui/icon-button.tsx';
 
 function fillStyle(percent: number): CSSProperties {
   const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
@@ -91,19 +91,19 @@ export function PlayerBar({
 
   return (
     <footer className="shrink-0 bg-canvas px-2 pb-2">
-      <div className="glass grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-4 rounded-xl px-4">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="grid h-20 grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-3 rounded-xl border border-white/10 bg-[#0d0d10] px-3 sm:gap-4 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
           <AlbumArt
             artworkUrl={track?.artworkUrl}
             alt={track?.title ?? ''}
-            className="size-12 rounded-md"
+            className="size-11 shrink-0 rounded-md sm:size-12"
           />
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold">
+            <div className="truncate text-[13px] font-semibold text-white">
               {track ? track.title : 'Nenhuma faixa tocando'}
             </div>
-            <div className="truncate text-xs text-pale-slate">
-              {track ? track.artist : 'Selecione uma música na Audius'}
+            <div className="truncate text-xs text-zinc-400">
+              {track ? track.artist : 'Selecione uma música para começar'}
             </div>
           </div>
           {track && !track.isLocal && (
@@ -112,13 +112,13 @@ export function PlayerBar({
               active={isLiked}
               onClick={() => onToggleLike(track)}
             >
-              <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
+              <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
             </IconButton>
           )}
         </div>
 
         <div className="flex min-w-0 flex-col items-center gap-1.5">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-3.5">
             <IconButton
               label={shuffle ? 'Ordem aleatória: ligada' : 'Ordem aleatória: desligada'}
               active={shuffle}
@@ -130,7 +130,7 @@ export function PlayerBar({
               label="Anterior"
               disabled={!track}
               onClick={onPrev}
-              className="text-white/80"
+              className="text-zinc-200"
             >
               <SkipBack className="size-4 fill-current" />
             </IconButton>
@@ -139,7 +139,7 @@ export function PlayerBar({
               disabled={!track}
               aria-label={isPlaying ? 'Pausar' : 'Reproduzir'}
               onClick={onTogglePlayPause}
-              className="grid size-9 place-items-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+              className="grid size-9 shrink-0 place-items-center rounded-full bg-white text-black transition-transform hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-30 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
             >
               {isPlaying ? (
                 <Pause className="size-4 fill-current" />
@@ -151,7 +151,7 @@ export function PlayerBar({
               label="Próxima"
               disabled={!track}
               onClick={onNext}
-              className="text-white/80"
+              className="text-zinc-200"
             >
               <SkipForward className="size-4 fill-current" />
             </IconButton>
@@ -164,8 +164,8 @@ export function PlayerBar({
             </IconButton>
           </div>
 
-          <div className="flex w-full max-w-xl items-center gap-2.5">
-            <span className="w-9 text-right text-[11px] tabular-nums text-pale-slate">
+          <div className="flex w-full max-w-xl items-center gap-2">
+            <span className="w-9 text-right text-[11px] tabular-nums text-zinc-400">
               {formatTime(clampedTime)}
             </span>
             <input
@@ -180,7 +180,7 @@ export function PlayerBar({
               onChange={(e) => onSeek(Number(e.currentTarget.value))}
               style={fillStyle(progress)}
             />
-            <span className="w-9 text-[11px] tabular-nums text-pale-slate">
+            <span className="w-9 text-[11px] tabular-nums text-zinc-400">
               {formatTime(maxDuration)}
             </span>
           </div>
@@ -201,16 +201,18 @@ export function PlayerBar({
           >
             <ListMusic className="size-4" />
           </IconButton>
-          <IconButton label="Conectar a um dispositivo">
-            <Speaker className="size-4" />
-          </IconButton>
-          <div className="ml-1 flex items-center gap-1">
+          <span className="hidden md:inline-flex">
+            <IconButton label="Conectar a um dispositivo">
+              <Speaker className="size-4" />
+            </IconButton>
+          </span>
+          <div className="ml-1 hidden items-center gap-1 sm:flex">
             <IconButton label={muted ? 'Ativar som' : 'Silenciar'} onClick={onToggleMute}>
               <VolumeIcon className="size-4" />
             </IconButton>
             <input
               type="range"
-              className="range w-24"
+              className="range w-20 lg:w-24"
               aria-label="Volume"
               min={0}
               max={100}
@@ -220,7 +222,7 @@ export function PlayerBar({
               style={fillStyle(muted ? 0 : volume)}
             />
           </div>
-          <span className="hidden xl:block">
+          <span className="hidden xl:inline-flex">
             <IconButton
               label={panel === null ? 'Mostrar painel lateral' : 'Ocultar painel lateral'}
               onClick={onToggleSidebarPanel}

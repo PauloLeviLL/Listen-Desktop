@@ -17,6 +17,8 @@ import {
   type RecommendationShelf,
   type RecommendedAlbum,
 } from '../services/listenApi.ts';
+import { FlowButton } from './ui/flow-button.tsx';
+import { IconButton } from './ui/icon-button.tsx';
 
 export type SectionTab = 'Tudo' | 'Recomendado' | 'Em Alta' | 'Curtidas' | 'Histórico';
 
@@ -74,7 +76,10 @@ function buildFallbackDiscoveryAlbums(
     ...trendingTracks.slice().reverse(),
   ];
 
-  const grouped = new Map<string, { title: string; artist: string; artworkUrl: string; tracks: CatalogTrack[] }>();
+  const grouped = new Map<
+    string,
+    { title: string; artist: string; artworkUrl: string; tracks: CatalogTrack[] }
+  >();
 
   for (const track of sourceTracks) {
     const cleanArtist = (track.artist || 'Artista').trim();
@@ -83,7 +88,9 @@ function buildFallbackDiscoveryAlbums(
       track.album.trim().toLowerCase() !== 'youtube' &&
       track.album.trim().toLowerCase() !== track.title.trim().toLowerCase();
 
-    const albumTitle = hasRealAlbum ? track.album.trim() : `${track.title.trim()} — Descoberta`;
+    const albumTitle = hasRealAlbum
+      ? track.album.trim()
+      : `${track.title.trim()} — Descoberta`;
     const key = `${albumTitle.toLowerCase()}::${cleanArtist.toLowerCase()}`;
 
     if (existingAlbumKeys.has(key)) continue;
@@ -120,10 +127,10 @@ function AlbumGridSkeleton({ count = 4 }: { count?: number }) {
     <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {Array.from({ length: count }).map((_, idx) => (
         <div key={idx} className="space-y-3">
-          <div className="aspect-square w-full animate-pulse rounded-lg border border-line bg-surface/70" />
+          <div className="aspect-square w-full animate-pulse rounded-lg border border-white/10 bg-surface" />
           <div className="space-y-1.5">
-            <div className="h-4 w-3/4 animate-pulse rounded bg-surface/80" />
-            <div className="h-3 w-1/2 animate-pulse rounded bg-surface/60" />
+            <div className="h-4 w-3/4 animate-pulse rounded bg-surface" />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-surface" />
           </div>
         </div>
       ))}
@@ -137,14 +144,14 @@ function TrackListSkeleton({ count = 6 }: { count?: number }) {
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
-          className="liquid-glass-track-row flex items-center justify-between gap-3 rounded-xl p-2"
+          className="flex items-center justify-between gap-3 rounded-xl border border-white/6 bg-surface/70 p-2"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="h-3 w-5 animate-pulse rounded bg-white/10" />
-            <div className="size-11 shrink-0 animate-pulse rounded-md bg-white/15" />
+            <div className="size-11 shrink-0 animate-pulse rounded-md bg-white/10" />
             <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/15" />
-              <div className="h-3 w-1/4 animate-pulse rounded bg-white/10" />
+              <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/10" />
+              <div className="h-3 w-1/4 animate-pulse rounded bg-white/6" />
             </div>
           </div>
           <div className="h-3 w-10 animate-pulse rounded bg-white/10" />
@@ -219,8 +226,16 @@ export const CatalogFeed = memo(function CatalogFeed({
     const shelfAlbumCandidate = safeShelves.find(
       (s) => s.id === 'discovery-albums' || s.id === 'radar-descobertas',
     );
-    if (shelfAlbumCandidate && Array.isArray(shelfAlbumCandidate.tracks) && shelfAlbumCandidate.tracks.length > 0) {
-      return buildFallbackDiscoveryAlbums(trendingTracks, safeAlbums, shelfAlbumCandidate.tracks);
+    if (
+      shelfAlbumCandidate &&
+      Array.isArray(shelfAlbumCandidate.tracks) &&
+      shelfAlbumCandidate.tracks.length > 0
+    ) {
+      return buildFallbackDiscoveryAlbums(
+        trendingTracks,
+        safeAlbums,
+        shelfAlbumCandidate.tracks,
+      );
     }
 
     return buildFallbackDiscoveryAlbums(
@@ -242,13 +257,13 @@ export const CatalogFeed = memo(function CatalogFeed({
       <section className="space-y-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white">{title}</h2>
-          {subtitle && <p className="mt-0.5 text-xs text-pale-slate">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-xs text-zinc-400">{subtitle}</p>}
         </div>
 
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {albums.slice(0, maxItems).map((album) => (
             <div key={album.id} className="group space-y-3">
-              <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+              <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
                 <button
                   type="button"
                   onClick={() => onOpenAlbum(album)}
@@ -260,17 +275,18 @@ export const CatalogFeed = memo(function CatalogFeed({
                     className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
                   />
                 </button>
-                <button
-                  type="button"
-                  title={`Tocar ${album.title}`}
+                <IconButton
+                  label={`Tocar ${album.title}`}
+                  variant="solid"
+                  size="lg"
                   onClick={(e) => {
                     e.stopPropagation();
                     onPlayAlbum(album);
                   }}
-                  className="absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full border border-black/15 bg-white text-black opacity-0 shadow-lg transition-all duration-200 hover:scale-105 hover:bg-zinc-200 group-hover:opacity-100"
+                  className="absolute right-3.5 bottom-3.5 size-11 opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 focus-visible:opacity-100"
                 >
-                  <Play className="size-4 fill-black text-black" />
-                </button>
+                  <Play className="ml-0.5 size-4 fill-black text-black" />
+                </IconButton>
               </div>
 
               <div className="min-w-0 space-y-0.5">
@@ -281,7 +297,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                 >
                   {album.title}
                 </button>
-                <p className="truncate text-xs text-pale-slate">
+                <p className="truncate text-xs text-zinc-400">
                   Álbum ·{' '}
                   <span
                     onClick={() => onSelectArtist(album.artist)}
@@ -315,8 +331,10 @@ export const CatalogFeed = memo(function CatalogFeed({
     return (
       <div
         key={key}
-        className={`liquid-glass-track-row group relative flex items-center justify-between gap-3 rounded-xl p-2 ${
-          isCurrent ? 'border-white/35 bg-white/15' : ''
+        className={`group relative flex items-center justify-between gap-2 rounded-xl border p-2 transition-colors sm:gap-3 ${
+          isCurrent
+            ? 'border-white/25 bg-[#1b1b20]'
+            : 'border-white/6 bg-surface/75 hover:border-white/15 hover:bg-[#19191e]'
         }`}
       >
         <button
@@ -324,19 +342,19 @@ export const CatalogFeed = memo(function CatalogFeed({
           onClick={() => onPlayTrack(track, contextList)}
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
-          <span className="w-6 text-center text-xs tabular-nums text-white/75">
+          <span className="w-6 text-center text-xs tabular-nums text-zinc-400">
             {isCurrent && isPlaying ? '▶' : index + 1}
           </span>
           <AlbumArt
             artworkUrl={track.artworkUrl}
             alt={track.title}
-            className="size-11 rounded-md"
+            className="size-11 shrink-0 rounded-md"
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-white">
               {track.title}
             </span>
-            <span className="block truncate text-xs text-white/70">
+            <span className="block truncate text-xs text-zinc-400">
               <span
                 onClick={(e) => {
                   e.stopPropagation();
@@ -351,7 +369,7 @@ export const CatalogFeed = memo(function CatalogFeed({
           </span>
         </button>
 
-        <span className="hidden text-xs tabular-nums text-white/70 sm:inline">
+        <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
           {formatTime(track.durationSeconds)}
         </span>
 
@@ -359,55 +377,52 @@ export const CatalogFeed = memo(function CatalogFeed({
           type="button"
           title="Tocar a seguir"
           onClick={() => onQueueTrack(track, true)}
-          className="rounded-md px-2 py-1 text-[11px] text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          className="hidden rounded-md px-2 py-1 text-[11px] font-medium text-zinc-400 transition-colors hover:bg-white/8 hover:text-white md:inline-block"
         >
           A seguir
         </button>
 
-        <button
-          type="button"
-          title="Adicionar à fila"
+        <IconButton
+          label="Adicionar à fila"
+          size="sm"
           onClick={() => onQueueTrack(track, false)}
-          className="rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
         >
           <ListPlus className="size-4" />
-        </button>
+        </IconButton>
 
         {!track.isLocal && (
-          <button
-            type="button"
-            title={isLiked ? 'Descurtir' : 'Curtir'}
+          <IconButton
+            label={isLiked ? 'Descurtir' : 'Curtir'}
+            size="sm"
+            active={isLiked}
             onClick={() => onToggleLike(track)}
-            className={`rounded-md p-1.5 transition-colors hover:bg-white/10 ${
-              isLiked ? 'text-white' : 'text-white/75 hover:text-white'
-            }`}
           >
-            <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
-          </button>
+            <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+          </IconButton>
         )}
 
         {!track.isLocal && (
           <div className="relative">
-            <button
-              type="button"
-              title="Adicionar à playlist"
+            <IconButton
+              label="Adicionar à playlist"
+              size="sm"
+              active={menuOpen}
               onClick={() => {
                 setOpenMenuKey((prev) => (prev === key ? null : key));
                 setNewPlaylistName('');
               }}
-              className="rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
             >
               <Plus className="size-4" />
-            </button>
+            </IconButton>
 
             {menuOpen && (
-              <div className="glass absolute right-0 top-9 z-30 w-56 rounded-xl p-2 shadow-xl">
-                <p className="px-2 py-1 text-[11px] font-medium text-pale-slate">
+              <div className="absolute top-9 right-0 z-30 w-56 rounded-xl border border-white/15 bg-surface p-2 shadow-xl">
+                <p className="px-2 py-1 text-[11px] font-medium text-zinc-400">
                   Adicionar à playlist
                 </p>
                 <div className="max-h-36 space-y-0.5 overflow-y-auto">
                   {playlists.length === 0 ? (
-                    <p className="px-2 py-1.5 text-xs text-pale-slate">
+                    <p className="px-2 py-1.5 text-xs text-zinc-500">
                       Nenhuma playlist ainda.
                     </p>
                   ) : (
@@ -419,7 +434,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                           onAddTrackToPlaylist(pl.id, track);
                           setOpenMenuKey(null);
                         }}
-                        className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-white hover:bg-gunmetal"
+                        className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-white hover:bg-white/8"
                       >
                         {pl.name}
                       </button>
@@ -435,18 +450,18 @@ export const CatalogFeed = memo(function CatalogFeed({
                     setOpenMenuKey(null);
                     setNewPlaylistName('');
                   }}
-                  className="mt-1.5 flex gap-1 border-t border-line pt-1.5"
+                  className="mt-1.5 flex gap-1 border-t border-white/10 pt-1.5"
                 >
                   <input
                     type="text"
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="Nova playlist..."
-                    className="min-w-0 flex-1 rounded-md border border-line bg-panel px-2 py-1 text-xs text-white outline-none"
+                    className="min-w-0 flex-1 rounded-md border border-white/10 bg-panel px-2 py-1 text-xs text-white outline-none focus:border-white/30"
                   />
                   <button
                     type="submit"
-                    className="rounded-md bg-white px-2 py-1 text-xs font-semibold text-black"
+                    className="rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-black hover:bg-zinc-200"
                   >
                     Criar
                   </button>
@@ -466,33 +481,37 @@ export const CatalogFeed = memo(function CatalogFeed({
           <h2 className="text-2xl font-bold tracking-tight text-white">
             {customTitle ?? shelf.title}
           </h2>
-          <p className="text-xs text-pale-slate">{shelf.subtitle}</p>
+          <p className="text-xs text-zinc-400">{shelf.subtitle}</p>
         </div>
 
         {(shelf.tracks?.length ?? 0) > 0 && (
           <div className="flex items-center gap-2">
-            <button
+            <FlowButton
               type="button"
+              variant="secondary"
+              size="sm"
+              withArrow={false}
               onClick={() => onQueueShelf(shelf.tracks)}
-              className="liquid-glass-pill flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-white"
             >
               <ListPlus className="size-3.5" />
-              Na fila
-            </button>
-            <button
+              <span>Na fila</span>
+            </FlowButton>
+            <FlowButton
               type="button"
+              variant="primary"
+              size="sm"
+              withArrow={false}
               onClick={() => onPlayTrack(shelf.tracks[0], shelf.tracks)}
-              className="flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
             >
               <Play className="size-3 fill-black" />
-              Tocar
-            </button>
+              <span>Tocar</span>
+            </FlowButton>
           </div>
         )}
       </div>
 
       {(shelf.tracks?.length ?? 0) === 0 ? (
-        <p className="py-4 text-xs text-pale-slate">
+        <p className="py-4 text-xs text-zinc-400">
           Ouça, curta ou adicione faixas a playlists para gerar este mix.
         </p>
       ) : (
@@ -508,8 +527,10 @@ export const CatalogFeed = memo(function CatalogFeed({
             return (
               <div
                 key={key}
-                className={`liquid-glass-track-row group flex items-center justify-between gap-3 rounded-xl p-1.5 ${
-                  isCurrent ? 'border-white/35 bg-white/15' : ''
+                className={`group flex items-center justify-between gap-3 rounded-xl border p-1.5 transition-colors ${
+                  isCurrent
+                    ? 'border-white/25 bg-[#1b1b20]'
+                    : 'border-white/6 bg-surface/75 hover:border-white/15 hover:bg-[#19191e]'
                 }`}
               >
                 <button
@@ -520,7 +541,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                   <AlbumArt
                     artworkUrl={track.artworkUrl}
                     alt={track.title}
-                    className="size-12 rounded-md"
+                    className="size-12 shrink-0 rounded-md"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-white">
@@ -531,21 +552,20 @@ export const CatalogFeed = memo(function CatalogFeed({
                         e.stopPropagation();
                         onSelectArtist(track.artist);
                       }}
-                      className="block truncate text-xs text-white/70 hover:text-white hover:underline"
+                      className="block truncate text-xs text-zinc-400 hover:text-white hover:underline"
                     >
                       {subtitle}
                     </span>
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  title="Adicionar à fila"
+                <IconButton
+                  label="Adicionar à fila"
+                  size="sm"
                   onClick={() => onQueueTrack(track, false)}
-                  className="rounded-md p-1.5 text-white/75 opacity-85 transition-opacity hover:bg-white/10 hover:text-white group-hover:opacity-100"
                 >
                   <ListPlus className="size-4" />
-                </button>
+                </IconButton>
               </div>
             );
           })}
@@ -556,7 +576,7 @@ export const CatalogFeed = memo(function CatalogFeed({
 
   return (
     <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto">
-      <div className="relative z-10 p-6">
+      <div className="relative z-10 p-4 sm:p-6">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             {SECTION_TABS.map((tab) => {
@@ -566,10 +586,10 @@ export const CatalogFeed = memo(function CatalogFeed({
                   key={tab}
                   type="button"
                   onClick={() => onSelectSection(tab)}
-                  className={`h-8 rounded-full px-3.5 text-xs transition-all ${
+                  className={`h-8 rounded-full px-3.5 text-xs transition-colors ${
                     active
-                      ? 'bg-white font-semibold text-black shadow-sm'
-                      : 'bg-white/80 font-medium text-black hover:bg-white'
+                      ? 'bg-white font-semibold text-black'
+                      : 'border border-white/10 bg-surface font-medium text-zinc-300 hover:border-white/20 hover:text-white'
                   }`}
                 >
                   {tab}
@@ -578,16 +598,21 @@ export const CatalogFeed = memo(function CatalogFeed({
             })}
           </div>
 
-          {section === 'Histórico' && !isSearching && !isShortQuery && historyTracks.length > 0 && (
-            <button
-              type="button"
-              onClick={onClearHistory}
-              className="flex h-8 items-center gap-1.5 rounded-full bg-white/85 px-3 text-xs font-medium text-black transition-colors hover:bg-white"
-            >
-              <Trash2 className="size-3.5" />
-              Limpar histórico
-            </button>
-          )}
+          {section === 'Histórico' &&
+            !isSearching &&
+            !isShortQuery &&
+            historyTracks.length > 0 && (
+              <FlowButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                withArrow={false}
+                onClick={onClearHistory}
+              >
+                <Trash2 className="size-3.5" />
+                <span>Limpar histórico</span>
+              </FlowButton>
+            )}
         </div>
 
         {error && (
@@ -596,21 +621,17 @@ export const CatalogFeed = memo(function CatalogFeed({
           </div>
         )}
 
-        {!isSearching && isLoading && (
-          <TrackListSkeleton count={6} />
-        )}
+        {!isSearching && isLoading && <TrackListSkeleton count={6} />}
 
         {isShortQuery ? (
-          <p className="py-8 text-center text-xs text-pale-slate">
+          <p className="py-8 text-center text-xs text-zinc-400">
             Digite pelo menos 2 caracteres para pesquisar.
           </p>
         ) : isSearching ? (
           <div className="space-y-8">
             {searchArtists.length > 0 ? (
               <section className="space-y-4">
-                <h2 className="text-xl font-bold tracking-tight text-white">
-                  Artistas
-                </h2>
+                <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
                 <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
                   {searchArtists.map((artist) => (
                     <button
@@ -619,7 +640,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                       onClick={() => onSelectArtist(artist.name)}
                       className="group flex flex-col items-center space-y-2.5 text-center"
                     >
-                      <div className="aspect-square w-full overflow-hidden rounded-full border border-line bg-surface shadow-md">
+                      <div className="aspect-square w-full overflow-hidden rounded-full border border-white/10 bg-surface">
                         <AlbumArt
                           artworkUrl={artist.avatarUrl}
                           alt={artist.name}
@@ -630,7 +651,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                         <p className="truncate text-sm font-semibold text-white group-hover:underline">
                           {artist.name}
                         </p>
-                        <p className="truncate text-xs text-pale-slate">{artist.subtitle}</p>
+                        <p className="truncate text-xs text-zinc-400">{artist.subtitle}</p>
                       </div>
                     </button>
                   ))}
@@ -642,8 +663,8 @@ export const CatalogFeed = memo(function CatalogFeed({
                 <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
                   {Array.from({ length: 4 }).map((_, idx) => (
                     <div key={idx} className="flex flex-col items-center space-y-2.5">
-                      <div className="aspect-square w-full animate-pulse rounded-full border border-line bg-surface/70" />
-                      <div className="h-3.5 w-2/3 animate-pulse rounded bg-surface/70" />
+                      <div className="aspect-square w-full animate-pulse rounded-full border border-white/10 bg-surface" />
+                      <div className="h-3.5 w-2/3 animate-pulse rounded bg-surface" />
                     </div>
                   ))}
                 </div>
@@ -660,13 +681,11 @@ export const CatalogFeed = memo(function CatalogFeed({
             ) : null}
 
             <section className="space-y-2">
-              <h2 className="mb-3 text-xl font-bold tracking-tight text-white">
-                Músicas
-              </h2>
+              <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Músicas</h2>
               {searchTracks.length === 0 && searchTracksLoading ? (
                 <TrackListSkeleton count={6} />
               ) : searchTracks.length === 0 ? (
-                <p className="py-8 text-center text-xs text-pale-slate">
+                <p className="py-8 text-center text-xs text-zinc-400">
                   Nenhuma faixa encontrada.
                 </p>
               ) : (
@@ -697,7 +716,7 @@ export const CatalogFeed = memo(function CatalogFeed({
           <section className="space-y-2">
             <h2 className="mb-3 text-base font-semibold text-white">Músicas Curtidas</h2>
             {likedTracks.length === 0 ? (
-              <p className="py-8 text-center text-xs text-pale-slate">
+              <p className="py-8 text-center text-xs text-zinc-400">
                 Você ainda não curtiu nenhuma faixa.
               </p>
             ) : (
@@ -709,11 +728,11 @@ export const CatalogFeed = memo(function CatalogFeed({
         ) : section === 'Histórico' ? (
           <section className="space-y-2">
             <div className="mb-3 flex items-center gap-2">
-              <Clock className="size-4 text-pale-slate" />
+              <Clock className="size-4 text-zinc-400" />
               <h2 className="text-base font-semibold text-white">Histórico Recente</h2>
             </div>
             {historyTracks.length === 0 ? (
-              <p className="py-8 text-center text-xs text-pale-slate">
+              <p className="py-8 text-center text-xs text-zinc-400">
                 Nenhuma reprodução registrada ainda.
               </p>
             ) : (
@@ -735,7 +754,11 @@ export const CatalogFeed = memo(function CatalogFeed({
             <section className="space-y-2">
               <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Em Alta</h2>
               {trendingTracks.map((track, idx) =>
-                renderTrackRow(track, idx, trendingTracks.length > 0 ? trendingTracks : queueTracks),
+                renderTrackRow(
+                  track,
+                  idx,
+                  trendingTracks.length > 0 ? trendingTracks : queueTracks,
+                ),
               )}
             </section>
           </div>

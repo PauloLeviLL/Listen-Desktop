@@ -29,7 +29,6 @@
     user-select: none;
   }
 
-  /* Safari/WebKit (Tauri no macOS) não deixa digitar em inputs com user-select: none. */
   input,
   textarea {
     -webkit-user-select: text;
@@ -82,231 +81,19 @@
   }
 }
 
-@keyframes ambient-drift-cyan {
-  0% {
-    transform: translate3d(-10%, -12%, 0) scale(1);
-  }
-  33% {
-    transform: translate3d(22%, 10%, 0) scale(1.16);
-  }
-  66% {
-    transform: translate3d(8%, -16%, 0) scale(0.96);
-  }
-  100% {
-    transform: translate3d(-10%, -12%, 0) scale(1);
-  }
-}
-
-@keyframes ambient-drift-indigo {
-  0% {
-    transform: translate3d(8%, -10%, 0) scale(1.08);
-  }
-  45% {
-    transform: translate3d(-18%, 12%, 0) scale(0.96);
-  }
-  80% {
-    transform: translate3d(14%, -8%, 0) scale(1.14);
-  }
-  100% {
-    transform: translate3d(8%, -10%, 0) scale(1.08);
-  }
-}
-
-@keyframes ambient-drift-amber {
-  0% {
-    transform: translate3d(-8%, -8%, 0) scale(1.04);
-  }
-  35% {
-    transform: translate3d(18%, 10%, 0) scale(1.14);
-  }
-  70% {
-    transform: translate3d(-14%, -10%, 0) scale(0.98);
-  }
-  100% {
-    transform: translate3d(-8%, -8%, 0) scale(1.04);
-  }
-}
-
-@keyframes ambient-drift-rose {
-  0% {
-    transform: translate3d(12%, -10%, 0) scale(1.1);
-  }
-  40% {
-    transform: translate3d(-20%, 12%, 0) scale(0.96);
-  }
-  75% {
-    transform: translate3d(16%, -14%, 0) scale(1.14);
-  }
-  100% {
-    transform: translate3d(12%, -10%, 0) scale(1.1);
-  }
-}
-
-@keyframes ambient-drift-magenta {
-  0% {
-    transform: translate3d(-10%, -8%, 0) scale(1.05);
-  }
-  50% {
-    transform: translate3d(18%, 10%, 0) scale(1.14);
-  }
-  100% {
-    transform: translate3d(-10%, -8%, 0) scale(1.05);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ambient-blob-cyan,
-  .ambient-blob-indigo,
-  .ambient-blob-amber,
-  .ambient-blob-rose,
-  .ambient-blob-magenta {
+  .eq-bar-live {
     animation: none !important;
+  }
+  .range::-webkit-slider-thumb,
+  .range::-moz-range-thumb {
+    transition: none !important;
   }
 }
 
 @layer components {
-  /* Vidro sutil: tinta translúcida discreta + borda fina de 1px. */
-  .glass {
-    background: rgb(20 20 23 / 0.78);
-    -webkit-backdrop-filter: blur(20px) saturate(115%);
-    backdrop-filter: blur(20px) saturate(115%);
-    border: 1px solid rgb(255 255 255 / 0.1);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
-  }
-
-  /* Botão Liquid Glass para ações flutuantes ou sobre imagem/névoa. */
-  .liquid-glass-btn {
-    position: relative;
-    isolation: isolate;
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.17) 0%,
-      rgb(255 255 255 / 0.06) 50%,
-      rgb(18 18 22 / 0.34) 100%
-    );
-    -webkit-backdrop-filter: blur(24px) saturate(155%);
-    backdrop-filter: blur(24px) saturate(155%);
-    border: 1px solid rgb(255 255 255 / 0.28);
-    box-shadow:
-      inset 0 1.25px 0.8px rgb(255 255 255 / 0.56),
-      inset 0 -1px 1px rgb(255 255 255 / 0.12),
-      0 10px 24px rgb(0 0 0 / 0.34);
-    transition:
-      background 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease,
-      transform 0.16s ease;
-  }
-
-  .liquid-glass-btn:hover {
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.23) 0%,
-      rgb(255 255 255 / 0.09) 50%,
-      rgb(24 24 28 / 0.38) 100%
-    );
-    border-color: rgb(255 255 255 / 0.42);
-    box-shadow:
-      inset 0 1.25px 1px rgb(255 255 255 / 0.72),
-      inset 0 -1px 1px rgb(255 255 255 / 0.16),
-      0 12px 28px rgb(0 0 0 / 0.42);
-  }
-
-  .liquid-glass-btn:active {
-    transform: scale(0.97);
-  }
-
-  /* Pílula / barra Liquid Glass para Home, lupa/pesquisa e ações isoladas. */
-  .liquid-glass-pill {
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.13) 0%,
-      rgb(255 255 255 / 0.045) 100%
-    );
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
-    backdrop-filter: blur(22px) saturate(150%);
-    border: 1px solid rgb(255 255 255 / 0.2);
-    box-shadow:
-      inset 0 1px 0.6px rgb(255 255 255 / 0.4),
-      0 6px 18px rgb(0 0 0 / 0.24);
-    transition:
-      background 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease,
-      transform 0.16s ease;
-  }
-
-  .liquid-glass-pill:hover {
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.19) 0%,
-      rgb(255 255 255 / 0.07) 100%
-    );
-    border-color: rgb(255 255 255 / 0.32);
-    box-shadow:
-      inset 0 1px 0.8px rgb(255 255 255 / 0.56),
-      0 8px 22px rgb(0 0 0 / 0.32);
-  }
-
-  /* Faixas de música em vidro escuro translúcido (sem vidro aninhado dentro delas). */
-  .liquid-glass-track-row {
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.065) 0%,
-      rgb(255 255 255 / 0.025) 100%
-    );
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
-    backdrop-filter: blur(18px) saturate(140%);
-    border: 1px solid rgb(255 255 255 / 0.12);
-    box-shadow:
-      inset 0 1px 0.6px rgb(255 255 255 / 0.24),
-      0 6px 16px rgb(0 0 0 / 0.2);
-    transition:
-      background 0.2s ease,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease;
-  }
-
-  .liquid-glass-track-row:hover {
-    background: linear-gradient(
-      180deg,
-      rgb(255 255 255 / 0.115) 0%,
-      rgb(255 255 255 / 0.045) 100%
-    );
-    border-color: rgb(255 255 255 / 0.22);
-    box-shadow:
-      inset 0 1px 0.8px rgb(255 255 255 / 0.38),
-      0 8px 22px rgb(0 0 0 / 0.28);
-  }
-
-  /* Área central sem borda e integrada ao fundo. */
   .catalog-panel-gradient {
     background: transparent;
-  }
-
-  .ambient-blob-cyan {
-    animation: ambient-drift-cyan 16s ease-in-out infinite;
-    will-change: transform;
-  }
-
-  .ambient-blob-indigo {
-    animation: ambient-drift-indigo 20s ease-in-out infinite;
-    will-change: transform;
-  }
-
-  .ambient-blob-amber {
-    animation: ambient-drift-amber 24s ease-in-out infinite;
-    will-change: transform;
-  }
-
-  .ambient-blob-rose {
-    animation: ambient-drift-rose 22s ease-in-out infinite;
-    will-change: transform;
-  }
-
-  .ambient-blob-magenta {
-    animation: ambient-drift-magenta 26s ease-in-out infinite;
-    will-change: transform;
   }
 
   .eq-bar-live {
@@ -314,7 +101,6 @@
     animation: eq-bar 0.85s ease-in-out infinite;
   }
 
-  /* Slider fino. O preenchimento vem da variável --fill (0% a 100%). */
   .range {
     -webkit-appearance: none;
     appearance: none;

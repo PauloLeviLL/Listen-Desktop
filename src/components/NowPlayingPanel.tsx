@@ -7,7 +7,6 @@ import {
   Play,
   Plus,
   Trash2,
-  X,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
@@ -17,6 +16,7 @@ import {
   type LyricLine,
   type PlaylistSummary,
 } from '../services/listenApi.ts';
+import { IconButton } from './ui/icon-button.tsx';
 
 export type PanelTab = 'nowPlaying' | 'queue';
 
@@ -45,13 +45,13 @@ export interface NowPlayingPanelProps {
 }
 
 const PAD_PALETTE = [
-  '#244866',
-  '#392f57',
-  '#20493c',
-  '#542b37',
-  '#4a3620',
-  '#273759',
-  '#432647',
+  '#1f2933',
+  '#252232',
+  '#1d2b27',
+  '#2e2127',
+  '#2b241d',
+  '#1f2430',
+  '#29202b',
 ] as const;
 
 function pickPaletteColor(seed: string): string {
@@ -121,28 +121,24 @@ export function NowPlayingPanel({
   }, [activeIndex, currentKey, panel]);
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-line bg-panel">
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
+    <aside className="flex w-72 shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-panel xl:w-80">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
         <div className="flex items-center gap-2">
-          <ListMusic className="size-4 text-pale-slate" />
+          <ListMusic className="size-4 text-zinc-400" />
           <span className="text-xs font-semibold uppercase tracking-wider text-white">
             {panel === 'queue' ? 'Fila de Reprodução' : 'Tocando Agora'}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md p-1 text-pale-slate transition-colors hover:bg-surface hover:text-white"
-        >
-          <X className="size-4" />
-        </button>
+        <IconButton label="Fechar painel lateral" size="sm" onClick={onClose}>
+          <span className="text-sm leading-none">×</span>
+        </IconButton>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4">
         {panel === 'nowPlaying' && (
           <>
             {!track ? (
-              <p className="py-8 text-center text-xs text-pale-slate">
+              <p className="py-8 text-center text-xs text-zinc-400">
                 Escolha uma faixa para começar a ouvir.
               </p>
             ) : (
@@ -178,28 +174,27 @@ export function NowPlayingPanel({
                           track,
                         });
                       }}
-                      className="truncate text-left text-xs text-pale-slate hover:text-white hover:underline"
+                      className="truncate text-left text-xs text-zinc-400 hover:text-white hover:underline"
                     >
                       {track.artist}
                     </button>
                   </div>
 
                   {!track.isLocal && (
-                    <button
-                      type="button"
+                    <IconButton
+                      label={isLiked ? 'Descurtir' : 'Curtir'}
+                      size="sm"
+                      active={isLiked}
                       onClick={() => onToggleLike(track)}
-                      className={`rounded-md p-1.5 transition-colors hover:bg-surface ${
-                        isLiked ? 'text-white' : 'text-pale-slate hover:text-white'
-                      }`}
                     >
-                      <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
-                    </button>
+                      <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+                    </IconButton>
                   )}
                 </div>
 
                 {!track.isLocal && playlists.length > 0 && (
                   <div className="space-y-1 pt-1">
-                    <p className="text-[11px] font-medium text-pale-slate">
+                    <p className="text-[11px] font-medium text-zinc-400">
                       Salvar em playlist
                     </p>
                     <div className="flex flex-wrap gap-1.5">
@@ -208,7 +203,7 @@ export function NowPlayingPanel({
                           key={pl.id}
                           type="button"
                           onClick={() => onAddTrackToPlaylist(pl.id, track)}
-                          className="flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-pale-slate transition-colors hover:text-white"
+                          className="flex items-center gap-1 rounded-full border border-white/10 bg-surface px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
                         >
                           <Plus className="size-3" />
                           {pl.name}
@@ -220,21 +215,21 @@ export function NowPlayingPanel({
 
                 <div
                   style={{ backgroundColor: padColor }}
-                  className="max-h-80 overflow-y-auto rounded-xl border border-white/15 p-4 text-white shadow-lg transition-colors duration-500"
+                  className="max-h-80 overflow-y-auto rounded-xl border border-white/10 p-4 text-white transition-colors duration-500"
                 >
-                  <div className="mb-3 flex items-center justify-between border-b border-white/15 pb-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-white/85">
+                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-200">
                       Letra
                     </span>
                     {activeIndex >= 0 && (
-                      <span className="text-[11px] tabular-nums text-white/75">
+                      <span className="text-[11px] tabular-nums text-zinc-300">
                         {formatTime(currentTime)}
                       </span>
                     )}
                   </div>
 
                   {lyrics.length === 0 ? (
-                    <p className="text-xs leading-relaxed text-white/80">
+                    <p className="text-xs leading-relaxed text-zinc-300">
                       Nenhuma letra disponível para esta faixa no momento.
                     </p>
                   ) : (
@@ -243,7 +238,7 @@ export function NowPlayingPanel({
                         const isCurrentLine = index === activeIndex;
                         const lineStyle =
                           activeIndex < 0
-                            ? 'text-xs font-medium opacity-90 hover:opacity-100'
+                            ? 'text-xs font-medium opacity-85 hover:opacity-100'
                             : isCurrentLine
                               ? 'text-base font-bold opacity-100'
                               : 'text-xs font-medium opacity-55 hover:opacity-90';
@@ -264,7 +259,7 @@ export function NowPlayingPanel({
                                 track,
                               })
                             }
-                            className={`block w-full rounded-lg px-1.5 py-1 text-left leading-snug text-white transition-all duration-200 hover:bg-white/10 ${lineStyle}`}
+                            className={`block w-full rounded-lg px-1.5 py-1 text-left leading-snug text-white transition-colors hover:bg-white/8 ${lineStyle}`}
                           >
                             {line.text}
                           </button>
@@ -281,7 +276,7 @@ export function NowPlayingPanel({
         {panel === 'queue' && (
           <div className="space-y-1.5">
             {queue.length === 0 ? (
-              <p className="py-8 text-center text-xs text-pale-slate">
+              <p className="py-8 text-center text-xs text-zinc-400">
                 Nenhuma faixa na fila.
               </p>
             ) : (
@@ -291,8 +286,8 @@ export function NowPlayingPanel({
                 return (
                   <div
                     key={`${key}-${idx}`}
-                    className={`flex items-center justify-between gap-1.5 rounded-lg p-1.5 ${
-                      isCurrent ? 'bg-surface' : 'hover:bg-surface/60'
+                    className={`flex items-center justify-between gap-1 rounded-lg p-1.5 ${
+                      isCurrent ? 'bg-white/8' : 'hover:bg-white/4'
                     }`}
                   >
                     <button
@@ -300,7 +295,7 @@ export function NowPlayingPanel({
                       onClick={() => onPlayTrack(item, queue)}
                       className="flex min-w-0 flex-1 items-center gap-2 text-left"
                     >
-                      <span className="w-4 text-center text-[11px] tabular-nums text-pale-slate">
+                      <span className="w-4 text-center text-[11px] tabular-nums text-zinc-400">
                         {isCurrent ? (
                           <Play className="inline size-3 fill-white text-white" />
                         ) : (
@@ -310,44 +305,44 @@ export function NowPlayingPanel({
                       <AlbumArt
                         artworkUrl={item.artworkUrl}
                         alt={item.title}
-                        className="size-8 rounded"
+                        className="size-8 shrink-0 rounded"
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium text-white">
                           {item.title}
                         </span>
-                        <span className="block truncate text-[11px] text-pale-slate">
+                        <span className="block truncate text-[11px] text-zinc-400">
                           {item.artist}
                         </span>
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      title="Subir na fila"
+                    <IconButton
+                      label="Subir na fila"
+                      size="sm"
                       disabled={idx === 0}
                       onClick={() => onMoveQueueItem(idx, -1)}
-                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                      className="size-7"
                     >
                       <ArrowUp className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Descer na fila"
+                    </IconButton>
+                    <IconButton
+                      label="Descer na fila"
+                      size="sm"
                       disabled={idx === queue.length - 1}
                       onClick={() => onMoveQueueItem(idx, 1)}
-                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white disabled:opacity-30"
+                      className="size-7"
                     >
                       <ArrowDown className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Remover da fila"
+                    </IconButton>
+                    <IconButton
+                      label="Remover da fila"
+                      size="sm"
                       onClick={() => onRemoveQueueItem(idx)}
-                      className="rounded p-1 text-pale-slate hover:bg-gunmetal hover:text-white"
+                      className="size-7"
                     >
                       <Trash2 className="size-3.5" />
-                    </button>
+                    </IconButton>
                   </div>
                 );
               })

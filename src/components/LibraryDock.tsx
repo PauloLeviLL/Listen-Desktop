@@ -17,6 +17,7 @@ import {
   type CatalogTrack,
   type PlaylistSummary,
 } from '../services/listenApi.ts';
+import { IconButton } from './ui/icon-button.tsx';
 import { Dock, DockIcon, DockItem, DockLabel } from './ui/dock.tsx';
 
 export type SidebarFilter = 'Curtidas' | 'Em alta' | 'Playlists' | 'Locais';
@@ -119,8 +120,8 @@ export function LibraryDock({
   return (
     <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center overflow-visible px-3">
       {expanded && (
-        <div className="pointer-events-auto mb-2 w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-surface/95 shadow-2xl backdrop-blur-md">
-          <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#161619] px-4 py-2.5">
+        <div className="pointer-events-auto mb-2 w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-surface shadow-2xl">
+          <div className="flex items-center justify-between border-b border-white/8 bg-[#101013] px-4 py-2.5">
             <button
               type="button"
               onClick={() => onSelectFilter(null)}
@@ -130,7 +131,7 @@ export function LibraryDock({
               <span className="text-xs font-semibold tracking-tight text-zinc-100">
                 Sua Biblioteca
               </span>
-              <span className="text-[11px] tabular-nums text-pale-slate">
+              <span className="text-[11px] tabular-nums text-zinc-400">
                 ·{' '}
                 {showingPlaylists
                   ? `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`
@@ -138,15 +139,10 @@ export function LibraryDock({
               </span>
             </button>
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onFocusSearch}
-                title="Buscar"
-                className="flex size-7 items-center justify-center rounded-lg text-zinc-300 transition-colors hover:bg-[#222227] hover:text-white"
-              >
+            <div className="flex items-center gap-1">
+              <IconButton label="Buscar" size="sm" onClick={onFocusSearch}>
                 <Search className="size-3.5" />
-              </button>
+              </IconButton>
 
               <button
                 type="button"
@@ -154,54 +150,53 @@ export function LibraryDock({
                   setCreateMenuOpen((prev) => !prev);
                   setCreatingPlaylist(false);
                 }}
-                className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[#222227] px-2.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/20 hover:bg-[#2a2a30] hover:text-white"
+                className="flex h-7 items-center gap-1 rounded-full border border-white/10 bg-[#1e1e24] px-2.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/20 hover:bg-[#282830] hover:text-white"
               >
                 <Plus className="size-3.5" />
                 Criar
               </button>
 
-              <button
-                type="button"
+              <IconButton
+                label="Fechar biblioteca"
+                size="sm"
                 onClick={() => onToggleExpanded(false)}
-                title="Fechar biblioteca"
-                className="flex size-7 items-center justify-center rounded-lg text-zinc-300 transition-colors hover:bg-[#222227] hover:text-white"
               >
                 <ChevronDown className="size-4" />
-              </button>
+              </IconButton>
             </div>
           </div>
 
           {createMenuOpen && (
-            <div className="mx-3 mt-2.5 rounded-xl border border-line bg-surface p-2 shadow-xl">
+            <div className="mx-3 mt-2.5 rounded-xl border border-white/10 bg-[#18181c] p-2 shadow-xl">
               {!creatingPlaylist ? (
                 <div className="space-y-0.5">
                   <button
                     type="button"
                     onClick={() => setCreatingPlaylist(true)}
-                    className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-gunmetal"
+                    className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/6"
                   >
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-panel">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-white/10 bg-panel">
                       <ListMusic className="size-4 text-white" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium text-white">
                         Playlist
                       </span>
-                      <span className="block truncate text-[11px] text-pale-slate">
+                      <span className="block truncate text-[11px] text-zinc-400">
                         Crie uma playlist com músicas
                       </span>
                     </span>
                   </button>
 
-                  <label className="flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-gunmetal">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-panel">
+                  <label className="flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/6">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full border border-white/10 bg-panel">
                       <FileAudio className="size-4 text-white" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-[13px] font-medium text-white">
                         Arquivos locais
                       </span>
-                      <span className="block truncate text-[11px] text-pale-slate">
+                      <span className="block truncate text-[11px] text-zinc-400">
                         Importar áudios do computador
                       </span>
                     </span>
@@ -225,14 +220,14 @@ export function LibraryDock({
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="Nome da playlist"
-                    className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
+                    className="h-8 w-full rounded border border-white/10 bg-panel px-2.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
                   />
                   <input
                     type="text"
                     value={newDescription}
                     onChange={(e) => setNewDescription(e.target.value)}
                     placeholder="Descrição (opcional)"
-                    className="h-8 w-full rounded border border-line bg-panel px-2.5 text-xs text-white placeholder-pale-slate/70 outline-none focus:border-white/30"
+                    className="h-8 w-full rounded border border-white/10 bg-panel px-2.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/30"
                   />
                   <div className="flex justify-end gap-1.5">
                     <button
@@ -241,7 +236,7 @@ export function LibraryDock({
                         setCreatingPlaylist(false);
                         setCreateMenuOpen(false);
                       }}
-                      className="rounded px-2.5 py-1 text-xs text-pale-slate hover:text-white"
+                      className="rounded px-2.5 py-1 text-xs text-zinc-400 hover:text-white"
                     >
                       Cancelar
                     </button>
@@ -270,7 +265,7 @@ export function LibraryDock({
                   className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                     active
                       ? 'bg-white text-black'
-                      : 'bg-surface text-pale-slate hover:bg-gunmetal hover:text-white'
+                      : 'bg-[#1e1e24] text-zinc-300 hover:bg-[#282830] hover:text-white'
                   }`}
                 >
                   {label}
@@ -287,17 +282,17 @@ export function LibraryDock({
                   onOpenLikesTab();
                   onToggleExpanded(false);
                 }}
-                className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-surface/60"
+                className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/5"
               >
-                <span className="grid size-10 shrink-0 place-items-center rounded-md border border-line bg-surface">
+                <span className="grid size-10 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
                   <Heart className="size-4 fill-white text-white" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium text-white">
                     Músicas Curtidas
                   </span>
-                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-pale-slate">
-                    <Pin className="size-3 shrink-0 rotate-45 text-white/80" />
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                    <Pin className="size-3 shrink-0 rotate-45 text-zinc-300" />
                     <span className="truncate">
                       {likedTracks.length}{' '}
                       {likedTracks.length === 1 ? 'faixa salva' : 'faixas salvas'}
@@ -309,7 +304,7 @@ export function LibraryDock({
 
             {showingPlaylists ? (
               playlists.length === 0 ? (
-                <p className="px-2 py-6 text-center text-xs text-pale-slate">
+                <p className="px-2 py-6 text-center text-xs text-zinc-400">
                   Nenhuma playlist criada ainda.
                 </p>
               ) : (
@@ -324,17 +319,17 @@ export function LibraryDock({
                         onToggleExpanded(false);
                       }}
                       className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors ${
-                        selected ? 'bg-surface' : 'hover:bg-surface/60'
+                        selected ? 'bg-white/8' : 'hover:bg-white/5'
                       }`}
                     >
-                      <span className="grid size-10 shrink-0 place-items-center rounded-md border border-line bg-surface">
-                        <ListMusic className="size-4 text-white/80" />
+                      <span className="grid size-10 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
+                        <ListMusic className="size-4 text-zinc-300" />
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] font-medium text-white">
                           {pl.name}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs text-pale-slate">
+                        <span className="mt-0.5 block truncate text-xs text-zinc-400">
                           {pl.trackCount} {pl.trackCount === 1 ? 'faixa' : 'faixas'}
                         </span>
                       </span>
@@ -345,7 +340,7 @@ export function LibraryDock({
             ) : (
               <>
                 {sidebarList.length === 0 && (
-                  <p className="px-2 py-6 text-center text-xs text-pale-slate">
+                  <p className="px-2 py-6 text-center text-xs text-zinc-400">
                     {activeFilter === 'Locais'
                       ? 'Nenhum arquivo local importado.'
                       : 'Nenhuma faixa por aqui.'}
@@ -362,12 +357,12 @@ export function LibraryDock({
                       type="button"
                       onClick={() => onPlayTrack(track, sidebarList)}
                       className={`flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors ${
-                        currentTrackKey === key ? 'bg-surface' : 'hover:bg-surface/60'
+                        currentTrackKey === key ? 'bg-white/8' : 'hover:bg-white/5'
                       }`}
                     >
                       {track.isLocal && !track.artworkUrl ? (
-                        <span className="grid size-10 shrink-0 place-items-center rounded-md border border-line bg-surface">
-                          <FileAudio className="size-4 text-white/80" />
+                        <span className="grid size-10 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
+                          <FileAudio className="size-4 text-zinc-300" />
                         </span>
                       ) : (
                         <AlbumArt
@@ -380,18 +375,23 @@ export function LibraryDock({
                       <span className="min-w-0 flex-1">
                         <span
                           className={`block truncate text-[13px] ${
-                            playingNow ? 'font-semibold text-white' : 'font-medium text-white/90'
+                            playingNow
+                              ? 'font-semibold text-white'
+                              : 'font-medium text-zinc-100'
                           }`}
                         >
                           {track.title}
                         </span>
-                        <span className="mt-0.5 block truncate text-xs text-pale-slate">
+                        <span className="mt-0.5 block truncate text-xs text-zinc-400">
                           {track.artist}
                         </span>
                       </span>
 
                       {playingNow && (
-                        <span className="flex h-3 shrink-0 items-end gap-0.5 pr-1" aria-label="Tocando">
+                        <span
+                          className="flex h-3 shrink-0 items-end gap-0.5 pr-1"
+                          aria-label="Tocando"
+                        >
                           <span className="eq-bar-live h-2.5 w-0.5 bg-white" />
                           <span
                             className="eq-bar-live h-3 w-0.5 bg-white"
@@ -419,7 +419,7 @@ export function LibraryDock({
             className={`aspect-square rounded-full border transition-colors ${
               expanded
                 ? 'border-white/30 bg-white text-black'
-                : 'border-white/10 bg-[#1e1e23] text-zinc-200 hover:border-white/20 hover:text-white'
+                : 'border-white/10 bg-[#1a1a1f] text-zinc-200 hover:border-white/20 hover:text-white'
             }`}
           >
             <DockLabel>Sua Biblioteca</DockLabel>
@@ -437,7 +437,7 @@ export function LibraryDock({
                 className={`aspect-square rounded-full border transition-colors ${
                   active
                     ? 'border-white/30 bg-white text-black'
-                    : 'border-white/10 bg-[#1e1e23] text-zinc-200 hover:border-white/20 hover:text-white'
+                    : 'border-white/10 bg-[#1a1a1f] text-zinc-200 hover:border-white/20 hover:text-white'
                 }`}
               >
                 <DockLabel>{label}</DockLabel>
@@ -456,7 +456,7 @@ export function LibraryDock({
               setCreateMenuOpen(true);
               setCreatingPlaylist(true);
             }}
-            className="aspect-square rounded-full border border-white/10 bg-[#1e1e23] text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
+            className="aspect-square rounded-full border border-white/10 bg-[#1a1a1f] text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
           >
             <DockLabel>Nova Playlist</DockLabel>
             <DockIcon>
@@ -464,9 +464,7 @@ export function LibraryDock({
             </DockIcon>
           </DockItem>
 
-          <DockItem
-            className="aspect-square rounded-full border border-white/10 bg-[#1e1e23] text-zinc-200 transition-colors hover:border-white/20 hover:text-white"
-          >
+          <DockItem className="aspect-square rounded-full border border-white/10 bg-[#1a1a1f] text-zinc-200 transition-colors hover:border-white/20 hover:text-white">
             <DockLabel>Importar Áudios</DockLabel>
             <DockIcon>
               <label className="flex size-full cursor-pointer items-center justify-center">

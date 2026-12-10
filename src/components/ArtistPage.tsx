@@ -8,6 +8,8 @@ import {
   type CatalogTrack,
   type RecommendedAlbum,
 } from '../services/listenApi.ts';
+import { FlowButton } from './ui/flow-button.tsx';
+import { IconButton } from './ui/icon-button.tsx';
 
 const MIN_BANNER_WIDTH = 500;
 const MIN_BANNER_ASPECT_RATIO = 1.0;
@@ -33,19 +35,19 @@ function ArtistSkeletonSections() {
   return (
     <div className="space-y-10 bg-canvas p-5 sm:p-8">
       <section className="space-y-3">
-        <div className="h-6 w-32 animate-pulse rounded bg-surface/80" />
+        <div className="h-6 w-32 animate-pulse rounded bg-surface" />
         <div className="space-y-2">
           {Array.from({ length: 5 }).map((_, idx) => (
             <div
               key={idx}
-              className="liquid-glass-track-row flex items-center justify-between gap-3 rounded-xl p-2"
+              className="flex items-center justify-between gap-3 rounded-xl border border-white/6 bg-surface/75 p-2"
             >
               <div className="flex min-w-0 flex-1 items-center gap-3">
                 <div className="h-3 w-5 animate-pulse rounded bg-white/10" />
-                <div className="size-10 shrink-0 animate-pulse rounded bg-white/15" />
+                <div className="size-10 shrink-0 animate-pulse rounded bg-white/10" />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/15" />
-                  <div className="h-3 w-1/4 animate-pulse rounded bg-white/10" />
+                  <div className="h-3.5 w-2/5 animate-pulse rounded bg-white/10" />
+                  <div className="h-3 w-1/4 animate-pulse rounded bg-white/6" />
                 </div>
               </div>
               <div className="h-3 w-10 animate-pulse rounded bg-white/10" />
@@ -55,14 +57,14 @@ function ArtistSkeletonSections() {
       </section>
 
       <section className="space-y-4">
-        <div className="h-6 w-28 animate-pulse rounded bg-surface/80" />
+        <div className="h-6 w-28 animate-pulse rounded bg-surface" />
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, idx) => (
             <div key={idx} className="space-y-3">
-              <div className="aspect-square w-full animate-pulse rounded-lg border border-line bg-surface/70" />
+              <div className="aspect-square w-full animate-pulse rounded-lg border border-white/10 bg-surface" />
               <div className="space-y-1.5">
-                <div className="h-4 w-3/4 animate-pulse rounded bg-surface/80" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-surface/60" />
+                <div className="h-4 w-3/4 animate-pulse rounded bg-surface" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-surface" />
               </div>
             </div>
           ))}
@@ -93,8 +95,10 @@ export function ArtistPage({
   const rawBannerUrl = profile.bannerUrl?.trim() ?? '';
   const rawAvatarUrl = profile.avatarUrl?.trim() ?? '';
 
-  const candidateBannerUrl = rawBannerUrl && !blockedUrls.has(rawBannerUrl) ? rawBannerUrl : '';
-  const fallbackImageUrl = rawAvatarUrl && !blockedUrls.has(rawAvatarUrl) ? rawAvatarUrl : '';
+  const candidateBannerUrl =
+    rawBannerUrl && !blockedUrls.has(rawBannerUrl) ? rawBannerUrl : '';
+  const fallbackImageUrl =
+    rawAvatarUrl && !blockedUrls.has(rawAvatarUrl) ? rawAvatarUrl : '';
 
   const [lastBannerUrl, setLastBannerUrl] = useState<string>(candidateBannerUrl);
   const [bannerStatus, setBannerStatus] = useState<'loading' | 'valid' | 'fallback'>(
@@ -129,10 +133,7 @@ export function ArtistPage({
     <main className="min-w-0 flex-1 overflow-y-auto bg-canvas">
       <div className="relative h-128 w-full overflow-hidden bg-black sm:h-166">
         {showBannerPulse && (
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 animate-pulse bg-surface/60"
-          />
+          <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-surface/70" />
         )}
 
         {candidateBannerUrl && bannerStatus !== 'fallback' && (
@@ -150,7 +151,10 @@ export function ArtistPage({
                 return;
               }
               const aspectRatio = naturalWidth / naturalHeight;
-              if (naturalWidth < MIN_BANNER_WIDTH || aspectRatio < MIN_BANNER_ASPECT_RATIO) {
+              if (
+                naturalWidth < MIN_BANNER_WIDTH ||
+                aspectRatio < MIN_BANNER_ASPECT_RATIO
+              ) {
                 setBannerStatus('fallback');
                 return;
               }
@@ -186,24 +190,26 @@ export function ArtistPage({
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(to bottom, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.2) 52%, rgba(0, 0, 0, 0.84) 85%, #000000 100%)',
+              'linear-gradient(to bottom, rgba(0, 0, 0, 0.28) 0%, rgba(0, 0, 0, 0.2) 52%, rgba(0, 0, 0, 0.86) 85%, #000000 100%)',
           }}
         />
 
-        <div className="relative flex h-full flex-col justify-between px-5 pb-5 pt-16 sm:px-8 sm:pb-8 sm:pt-18">
+        <div className="relative flex h-full flex-col justify-between px-5 pt-16 pb-5 sm:px-8 sm:pt-18 sm:pb-8">
           <div className="flex items-start justify-between gap-4">
-            <span className="text-xs font-medium uppercase tracking-wider text-pale-slate">
+            <span className="text-xs font-medium uppercase tracking-wider text-zinc-300">
               {profile.subtitle}
             </span>
 
-            <button
+            <FlowButton
               type="button"
+              variant="secondary"
+              size="sm"
+              withArrow={false}
               onClick={onBack}
-              className="liquid-glass-btn flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-white"
             >
               <X className="size-3.5" />
-              Voltar
-            </button>
+              <span>Voltar</span>
+            </FlowButton>
           </div>
 
           <div className="space-y-4">
@@ -219,24 +225,28 @@ export function ArtistPage({
             ) : (
               <div className="flex flex-wrap items-center gap-2.5">
                 {profile.topTracks.length > 0 && (
-                  <button
+                  <FlowButton
                     type="button"
+                    variant="primary"
+                    size="md"
+                    withArrow={false}
                     onClick={() => onShufflePlay(profile.topTracks)}
-                    className="flex h-9 items-center gap-2 rounded-full bg-white px-4 text-xs font-semibold text-black transition-colors hover:bg-zinc-200"
                   >
                     <Shuffle className="size-3.5" />
-                    Aleatório
-                  </button>
+                    <span>Aleatório</span>
+                  </FlowButton>
                 )}
                 {allArtistTracks.length > 0 && (
-                  <button
+                  <FlowButton
                     type="button"
+                    variant="secondary"
+                    size="md"
+                    withArrow={false}
                     onClick={() => onPlayTrack(allArtistTracks[0], allArtistTracks)}
-                    className="liquid-glass-btn flex h-9 items-center gap-2 rounded-full px-4 text-xs font-semibold text-white"
                   >
                     <Radio className="size-3.5" />
-                    Mix
-                  </button>
+                    <span>Mix</span>
+                  </FlowButton>
                 )}
               </div>
             )}
@@ -259,8 +269,10 @@ export function ArtistPage({
                   return (
                     <div
                       key={key}
-                      className={`liquid-glass-track-row flex items-center justify-between gap-3 rounded-xl p-2 ${
-                        isCurrent ? 'border-white/35 bg-white/15' : ''
+                      className={`flex items-center justify-between gap-3 rounded-xl border p-2 transition-colors ${
+                        isCurrent
+                          ? 'border-white/25 bg-[#1b1b20]'
+                          : 'border-white/6 bg-surface/75 hover:border-white/15 hover:bg-[#19191e]'
                       }`}
                     >
                       <button
@@ -268,48 +280,45 @@ export function ArtistPage({
                         onClick={() => onPlayTrack(track, profile.topTracks)}
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
-                        <span className="w-5 text-center text-xs tabular-nums text-white/75">
+                        <span className="w-5 text-center text-xs tabular-nums text-zinc-400">
                           {isCurrent && isPlaying ? '▶' : idx + 1}
                         </span>
                         <AlbumArt
                           artworkUrl={track.artworkUrl}
                           alt={track.title}
-                          className="size-10 rounded"
+                          className="size-10 shrink-0 rounded"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-white">
                             {track.title}
                           </span>
-                          <span className="block truncate text-xs text-white/70">
+                          <span className="block truncate text-xs text-zinc-400">
                             {track.artist}
                             {track.album ? ` · ${track.album}` : ''}
                           </span>
                         </span>
                       </button>
 
-                      <span className="hidden text-xs tabular-nums text-white/70 sm:inline">
+                      <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
                         {formatTime(track.durationSeconds)}
                       </span>
 
-                      <button
-                        type="button"
-                        title="Adicionar à fila"
+                      <IconButton
+                        label="Adicionar à fila"
+                        size="sm"
                         onClick={() => onQueueTrack(track, false)}
-                        className="rounded-md p-1.5 text-white/75 transition-colors hover:bg-white/10 hover:text-white"
                       >
                         <ListPlus className="size-4" />
-                      </button>
+                      </IconButton>
 
-                      <button
-                        type="button"
-                        title={isLiked ? 'Descurtir' : 'Curtir'}
+                      <IconButton
+                        label={isLiked ? 'Descurtir' : 'Curtir'}
+                        size="sm"
+                        active={isLiked}
                         onClick={() => onToggleLike(track)}
-                        className={`rounded-md p-1.5 transition-colors hover:bg-white/10 ${
-                          isLiked ? 'text-white' : 'text-white/75 hover:text-white'
-                        }`}
                       >
-                        <Heart className={`size-4 ${isLiked ? 'fill-white' : ''}`} />
-                      </button>
+                        <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+                      </IconButton>
                     </div>
                   );
                 })}
@@ -323,7 +332,7 @@ export function ArtistPage({
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {profile.albums.map((album) => (
                   <div key={album.id} className="group space-y-3">
-                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
                       <button
                         type="button"
                         onClick={() => onOpenAlbum(album)}
@@ -335,17 +344,18 @@ export function ArtistPage({
                           className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
                         />
                       </button>
-                      <button
-                        type="button"
-                        title={`Tocar ${album.title}`}
+                      <IconButton
+                        label={`Tocar ${album.title}`}
+                        variant="solid"
+                        size="lg"
                         onClick={(e) => {
                           e.stopPropagation();
                           onPlayAlbum(album);
                         }}
-                        className="liquid-glass-btn absolute bottom-3.5 right-3.5 flex size-11 items-center justify-center rounded-full text-white opacity-0 group-hover:opacity-100"
+                        className="absolute right-3.5 bottom-3.5 size-11 opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 focus-visible:opacity-100"
                       >
-                        <Play className="size-4 fill-white" />
-                      </button>
+                        <Play className="ml-0.5 size-4 fill-black text-black" />
+                      </IconButton>
                     </div>
                     <div className="min-w-0 space-y-0.5">
                       <button
@@ -355,7 +365,7 @@ export function ArtistPage({
                       >
                         {album.title}
                       </button>
-                      <p className="truncate text-xs text-pale-slate">
+                      <p className="truncate text-xs text-zinc-400">
                         Álbum · {album.trackCount} faixas
                       </p>
                     </div>
@@ -376,7 +386,7 @@ export function ArtistPage({
                     onClick={() => onPlayTrack(track, profile.singles)}
                     className="group space-y-3 text-left"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
                       <AlbumArt
                         artworkUrl={track.artworkUrl}
                         alt={track.title}
@@ -387,7 +397,7 @@ export function ArtistPage({
                       <p className="truncate text-base font-semibold text-white group-hover:underline">
                         {track.title}
                       </p>
-                      <p className="truncate text-xs text-pale-slate">Single</p>
+                      <p className="truncate text-xs text-zinc-400">Single</p>
                     </div>
                   </button>
                 ))}
@@ -406,7 +416,7 @@ export function ArtistPage({
                     onClick={() => onPlayTrack(track, profile.libraryTracks)}
                     className="group space-y-3 text-left"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-surface shadow-lg">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
                       <AlbumArt
                         artworkUrl={track.artworkUrl}
                         alt={track.title}
@@ -417,7 +427,7 @@ export function ArtistPage({
                       <p className="truncate text-base font-semibold text-white group-hover:underline">
                         {track.title}
                       </p>
-                      <p className="truncate text-xs text-pale-slate">Música · {track.artist}</p>
+                      <p className="truncate text-xs text-zinc-400">Música · {track.artist}</p>
                     </div>
                   </button>
                 ))}
@@ -438,7 +448,7 @@ export function ArtistPage({
                     onClick={() => onSelectArtist(artist.name)}
                     className="group flex flex-col items-center space-y-2.5 text-center"
                   >
-                    <div className="aspect-square w-full overflow-hidden rounded-full border border-line bg-surface shadow-md">
+                    <div className="aspect-square w-full overflow-hidden rounded-full border border-white/10 bg-surface">
                       <AlbumArt
                         artworkUrl={artist.avatarUrl}
                         alt={artist.name}
@@ -449,7 +459,7 @@ export function ArtistPage({
                       <p className="truncate text-sm font-semibold text-white group-hover:underline">
                         {artist.name}
                       </p>
-                      <p className="truncate text-xs text-pale-slate">{artist.subtitle}</p>
+                      <p className="truncate text-xs text-zinc-400">{artist.subtitle}</p>
                     </div>
                   </button>
                 ))}
