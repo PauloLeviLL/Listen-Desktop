@@ -96,11 +96,16 @@ export interface RecordListeningEventPayload {
 export interface AuthUser {
   id: string;
   email: string;
+  name?: string;
   displayName: string;
+  avatarUrl?: string | null;
+  hasGoogleLinked?: boolean;
+  hasPassword?: boolean;
 }
 
 export interface AuthResponse {
   accessToken?: string;
+  expiresAtUtc?: string;
   user: AuthUser;
 }
 
@@ -118,9 +123,10 @@ export interface PlaylistDetail extends PlaylistSummary {
 
 const TOKEN_STORAGE_KEY = 'listen.auth.token';
 
-export const API_BASE_URL =
+export const API_BASE_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
-  'http://localhost:5000';
+  'http://localhost:5000'
+).replace(/\/+$/, '');
 
 let memoryToken: string | null = null;
 
@@ -177,49 +183,138 @@ export function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+function normalizeAuthUser(raw: Partial<AuthUser> & { name?: string }): AuthUser {
+  const resolvedDisplayName =
+    (raw.displayName ?? raw.name ?? raw.email?.split('@')[0] ?? 'Conta Listen').trim();
+
+  return {
+    id: raw.id ?? '',
+    email: raw.email ?? '',
+    name: raw.name ?? resolvedDisplayName,
+    displayName: resolvedDisplayName,
+    avatarUrl: raw.avatarUrl ?? null,
+    hasGoogleLinked: Boolean(raw.hasGoogleLinked),
+    hasPassword: Boolean(raw.hasPassword),
+  };
+}
+
+async function parseErrorMessage(res: Response, fallbackMessage: string): Promise<string> {
+  try {
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json') || contentType.includes('application/problem+json')) {
+      const data = (await res.json()) as {
+        message?: string;
+        title?: string;
+        detail?: string;
+        errors?: Record<string, string[]>;
+      };
+      if (data?.message) return data.message;
+      if (data?.detail) return data.detail;
+      if (data?.errors) {
+        const firstFieldErrors = Object.values(data.errors).flat();
+        if (firstFieldErrors.length > 0 && firstFieldErrors[0]) {
+          return firstFieldErrors[0];
+        }
+      }
+      if (data?.title && res.status !== 400 && res.status !== 401) {
+        return data.title;
+      }
+    } else {
+      const text = (await res.text()).trim();
+      if (text && text.length <= 240 && !text.startsWith('<')) {
+        return text;
+      }
+    }
+  } catch {
+    // Mantém mensagem padrão
+  }
+
+  if (res.status === 429) {
+    return 'Muitas tentativas em sequência. Aguarde alguns instantes e tente novamente.';
+  }
+  if (res.status >= 500) {
+    return 'O servidor encontrou um erro interno. Tente novamente em instantes.';
+  }
+  return fallbackMessage;
+}
+
 async function parseAuthResponse(res: Response, fallbackMessage: string): Promise<AuthResponse> {
   if (!res.ok) {
-    let message = fallbackMessage;
-    try {
-      const data = (await res.json()) as { message?: string; title?: string };
-      message = data?.message || data?.title || fallbackMessage;
-    } catch {
-      // Mantém mensagem padrão
-    }
+    const message = await parseErrorMessage(res, fallbackMessage);
     throw new Error(message);
   }
-  return (await res.json()) as AuthResponse;
+
+  const raw = (await res.json()) as AuthResponse;
+  return {
+    ...raw,
+    user: normalizeAuthUser(raw.user ?? {}),
+  };
+}
+
+function handleNetworkError(err: unknown, fallbackMessage: string): never {
+  if (err instanceof TypeError) {
+    throw new Error('Não foi possível conectar à API do Listen. Verifique se o servidor está ativo.');
+  }
+  if (err instanceof Error) {
+    throw err;
+  }
+  throw new Error(fallbackMessage);
 }
 
 export async function loginUser(email: string, password: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  return parseAuthResponse(res, 'Falha ao entrar na conta');
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        password,
+      }),
+    });
+    return await parseAuthResponse(res, 'E-mail ou senha inválidos.');
+  } catch (err) {
+    handleNetworkError(err, 'Falha ao entrar na conta.');
+  }
 }
 
 export async function registerUser(
-  displayName: string,
+  name: string,
   email: string,
   password: string,
+  confirmPassword?: string,
 ): Promise<AuthResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ displayName, email, password }),
-  });
-  return parseAuthResponse(res, 'Falha ao criar conta');
+  const cleanName = name.trim();
+  const cleanEmail = email.trim().toLowerCase();
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: cleanName,
+        displayName: cleanName,
+        email: cleanEmail,
+        password,
+        confirmPassword: confirmPassword ?? password,
+      }),
+    });
+    return await parseAuthResponse(res, 'Não foi possível concluir o cadastro.');
+  } catch (err) {
+    handleNetworkError(err, 'Falha ao criar conta.');
+  }
 }
 
 export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idToken }),
-  });
-  return parseAuthResponse(res, 'Falha ao entrar com Google');
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    return await parseAuthResponse(res, 'Falha ao entrar com Google');
+  } catch (err) {
+    handleNetworkError(err, 'Falha ao entrar com Google');
+  }
 }
 
 export async function getTrendingTracks(): Promise<CatalogTrack[]> {
@@ -374,7 +469,8 @@ export async function getCurrentUser(tokenOverride?: string | null): Promise<Aut
     headers: authHeaders(tokenOverride),
   });
   if (!res.ok) throw new Error('Sessão inválida');
-  return (await res.json()) as AuthUser;
+  const raw = (await res.json()) as Partial<AuthUser> & { name?: string };
+  return normalizeAuthUser(raw);
 }
 
 export async function getLikedTracks(): Promise<CatalogTrack[]> {

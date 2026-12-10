@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils.ts';
 import {
+  API_BASE_URL,
   loginUser,
   loginWithGoogle,
   registerUser,
@@ -76,11 +77,8 @@ interface PathDefinition {
   duration: number;
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000').replace(
-  /\/+$/,
-  '',
-);
 const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function createPathDefinitions(position: number): PathDefinition[] {
   return Array.from({ length: 16 }, (_, i) => {
@@ -109,6 +107,38 @@ function isTauriRuntime(): boolean {
     typeof window !== 'undefined' &&
     ('__TAURI_INTERNALS__' in window || '__TAURI__' in window)
   );
+}
+
+function validateAuthForm(
+  mode: 'login' | 'register',
+  name: string,
+  email: string,
+  password: string,
+  confirmPassword: string,
+): string | null {
+  const cleanName = name.trim();
+  const cleanEmail = email.trim();
+
+  if (mode === 'register') {
+    if (!cleanName) return 'Informe seu nome.';
+    if (cleanName.length < 2) return 'Seu nome deve ter pelo menos 2 caracteres.';
+  }
+
+  if (!cleanEmail) return 'Informe seu endereço de e-mail.';
+  if (!EMAIL_PATTERN.test(cleanEmail)) return 'Informe um endereço de e-mail válido.';
+
+  if (!password) return 'Informe sua senha.';
+
+  if (mode === 'register') {
+    if (password.length < 6) return 'A senha deve ter pelo menos 6 caracteres.';
+    if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      return 'A senha deve conter pelo menos uma letra e um número.';
+    }
+    if (!confirmPassword) return 'Confirme sua senha.';
+    if (password !== confirmPassword) return 'As senhas digitadas não coincidem.';
+  }
+
+  return null;
 }
 
 const FloatingPaths = memo(function FloatingPaths({ position }: { position: number }) {
@@ -191,12 +221,16 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const googleContainerRef = useRef<HTMLDivElement | null>(null);
+  const submitLockRef = useRef(false);
   const onAuthenticatedRef = useRef(onAuthenticated);
   const onBackRef = useRef(onBack);
   const rememberMeRef = useRef(rememberMe);
@@ -213,7 +247,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
     if (!open) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onBackRef.current();
+      if (e.key === 'Escape' && !submitLockRef.current) {
+        onBackRef.current();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -241,8 +277,11 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               setError('O Google não retornou uma credencial válida.');
               return;
             }
+            if (submitLockRef.current) return;
+            submitLockRef.current = true;
             setSubmitting(true);
             setError(null);
+            setSuccessMessage(null);
             try {
               const auth = await loginWithGoogle(response.credential);
               setStoredToken(auth.accessToken ?? null, rememberMeRef.current);
@@ -253,6 +292,7 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 err instanceof Error ? err.message : 'Erro no login com Google.',
               );
             } finally {
+              submitLockRef.current = false;
               setSubmitting(false);
             }
           },
@@ -313,9 +353,12 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
   }, [open, isDesktopApp]);
 
   const handleExternalGoogleLogin = useCallback(async () => {
+    if (submitLockRef.current) return;
     const targetUrl = `${API_BASE_URL}/api/auth/google/start`;
+    submitLockRef.current = true;
     setSubmitting(true);
     setError(null);
+    setSuccessMessage(null);
     try {
       await openUrl(targetUrl);
     } catch (err) {
@@ -328,32 +371,68 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
         );
       }
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }, []);
 
   if (!open) return null;
 
+  const switchMode = (nextMode: 'login' | 'register') => {
+    if (submitting) return;
+    setMode(nextMode);
+    setError(null);
+    setSuccessMessage(null);
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
+
+    const validationError = validateAuthForm(
+      mode,
+      name,
+      email,
+      password,
+      confirmPassword,
+    );
+    if (validationError) {
+      setError(validationError);
+      setSuccessMessage(null);
+      return;
+    }
+
+    submitLockRef.current = true;
     setSubmitting(true);
     setError(null);
+    setSuccessMessage(null);
 
     try {
       const auth =
         mode === 'login'
           ? await loginUser(email, password)
-          : await registerUser(name, email, password);
+          : await registerUser(name, email, password, confirmPassword);
 
       setStoredToken(auth.accessToken ?? null, rememberMe);
+      setSuccessMessage(
+        mode === 'register'
+          ? 'Conta criada com sucesso! Entrando no Listen...'
+          : 'Autenticação concluída!',
+      );
       onAuthenticated(auth);
       setName('');
       setEmail('');
       setPassword('');
+      setConfirmPassword('');
       onBack();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha na autenticação');
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -389,6 +468,7 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               label="Voltar ao catálogo"
               variant="ghost"
               size="md"
+              disabled={submitting}
               onClick={onBack}
               className="w-auto gap-1.5 px-3 text-zinc-300 hover:text-white"
             >
@@ -439,7 +519,7 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
             </div>
           )}
 
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5">
+          <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-2.5">
             {mode === 'register' && (
               <div className="relative flex items-center">
                 <User
@@ -448,12 +528,16 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 />
                 <input
                   type="text"
-                  required
+                  autoComplete="name"
+                  disabled={submitting}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (error) setError(null);
+                  }}
                   placeholder="Seu nome"
                   aria-label="Seu nome"
-                  className="h-10 w-full rounded-md border border-white/15 bg-surface pr-3.5 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40"
+                  className="h-10 w-full rounded-md border border-white/15 bg-surface pr-3.5 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40 disabled:opacity-50"
                 />
               </div>
             )}
@@ -465,12 +549,16 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               />
               <input
                 type="email"
-                required
+                autoComplete="email"
+                disabled={submitting}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (error) setError(null);
+                }}
                 placeholder="seu@email.com"
                 aria-label="E-mail"
-                className="h-10 w-full rounded-md border border-white/15 bg-surface pr-3.5 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40"
+                className="h-10 w-full rounded-md border border-white/15 bg-surface pr-3.5 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40 disabled:opacity-50"
               />
             </div>
 
@@ -481,23 +569,58 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               />
               <input
                 type={showPassword ? 'text' : 'password'}
-                required
-                minLength={6}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                disabled={submitting}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Senha"
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder={mode === 'register' ? 'Senha (mín. 6 caracteres, letras e números)' : 'Senha'}
                 aria-label="Senha"
-                className="h-10 w-full rounded-md border border-white/15 bg-surface pr-10 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40"
+                className="h-10 w-full rounded-md border border-white/15 bg-surface pr-10 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40 disabled:opacity-50"
               />
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                className="absolute right-2.5 flex size-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+                className="absolute right-2.5 flex size-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
               >
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </div>
+
+            {mode === 'register' && (
+              <div className="relative flex items-center">
+                <Lock
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3.5 size-4 text-zinc-400"
+                />
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  disabled={submitting}
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="Confirmar senha"
+                  aria-label="Confirmar senha"
+                  className="h-10 w-full rounded-md border border-white/15 bg-surface pr-10 pl-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-white/40 disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Ocultar confirmação de senha' : 'Mostrar confirmação de senha'}
+                  className="absolute right-2.5 flex size-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+                >
+                  {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center justify-between pt-1">
               <span className="text-xs text-zinc-300">Lembrar de mim</span>
@@ -505,9 +628,10 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 type="button"
                 role="switch"
                 aria-checked={rememberMe}
+                disabled={submitting}
                 onClick={() => setRememberMe((prev) => !prev)}
                 className={cn(
-                  'relative h-5 w-9 rounded-full transition-colors',
+                  'relative h-5 w-9 rounded-full transition-colors disabled:opacity-50',
                   rememberMe ? 'bg-white' : 'bg-[#26262c]',
                 )}
               >
@@ -531,6 +655,15 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               </p>
             )}
 
+            {successMessage && !error && (
+              <p
+                role="status"
+                className="rounded-md border border-emerald-500/35 bg-emerald-950/35 px-3 py-2 text-xs text-emerald-200"
+              >
+                {successMessage}
+              </p>
+            )}
+
             <div className="pt-1">
               <FlowButton
                 type="submit"
@@ -538,9 +671,16 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 size="lg"
                 withArrow
                 loading={submitting}
+                disabled={submitting}
                 className="w-full"
               >
-                {mode === 'login' ? 'Entrar' : 'Criar conta'}
+                {submitting
+                  ? mode === 'login'
+                    ? 'Entrando...'
+                    : 'Criando conta...'
+                  : mode === 'login'
+                    ? 'Entrar'
+                    : 'Criar conta'}
               </FlowButton>
             </div>
           </form>
@@ -551,11 +691,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 Ainda não tem conta?{' '}
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError(null);
-                  }}
-                  className="font-semibold text-white underline underline-offset-4 hover:text-zinc-200"
+                  disabled={submitting}
+                  onClick={() => switchMode('register')}
+                  className="font-semibold text-white underline underline-offset-4 hover:text-zinc-200 disabled:opacity-50"
                 >
                   Cadastre-se
                 </button>
@@ -565,11 +703,9 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
                 Já possui uma conta?{' '}
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError(null);
-                  }}
-                  className="font-semibold text-white underline underline-offset-4 hover:text-zinc-200"
+                  disabled={submitting}
+                  onClick={() => switchMode('login')}
+                  className="font-semibold text-white underline underline-offset-4 hover:text-zinc-200 disabled:opacity-50"
                 >
                   Entrar
                 </button>
@@ -582,6 +718,7 @@ export function AuthPage({ open, onBack, onAuthenticated }: AuthPageProps) {
               label="Voltar ao catálogo"
               variant="ghost"
               size="sm"
+              disabled={submitting}
               onClick={onBack}
               className="w-auto gap-1 px-2 text-zinc-400 hover:text-white"
             >
