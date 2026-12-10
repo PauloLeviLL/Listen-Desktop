@@ -84,7 +84,7 @@ export function FlowButton({
       aria-busy={loading || undefined}
       className={cn(
         'group relative inline-flex shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full font-semibold select-none',
-        'transition-all duration-[600ms] ease-[cubic-bezier(0.23,1,0.32,1)]',
+        'transition-all duration-600 ease-[cubic-bezier(0.23,1,0.32,1)]',
         'active:scale-[0.96]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/70',
         'disabled:pointer-events-none disabled:opacity-40',
@@ -100,8 +100,8 @@ export function FlowButton({
         <ArrowRight
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute -left-5 z-[9] size-3.5 fill-none opacity-0',
-            'transition-all duration-[800ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+            'pointer-events-none absolute -left-5 z-9 size-3.5 fill-none opacity-0',
+            'transition-all duration-800 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
             '[@media(hover:hover)]:group-hover:left-3 [@media(hover:hover)]:group-hover:opacity-100',
             'motion-reduce:hidden',
             style.arrow,
@@ -111,8 +111,8 @@ export function FlowButton({
 
       <span
         className={cn(
-          'relative z-[1] inline-flex items-center justify-center gap-2 whitespace-nowrap',
-          'transition-all duration-[800ms] ease-out',
+          'relative z-1 inline-flex items-center justify-center gap-2 whitespace-nowrap',
+          'transition-all duration-800 ease-out',
           showArrows &&
             '-translate-x-1.5 [@media(hover:hover)]:group-hover:translate-x-1.5',
           'motion-reduce:translate-x-0 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0',
@@ -129,8 +129,8 @@ export function FlowButton({
         aria-hidden="true"
         className={cn(
           'pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0',
-          'transition-all duration-[800ms] ease-[cubic-bezier(0.19,1,0.22,1)]',
-          '[@media(hover:hover)]:group-hover:h-[260px] [@media(hover:hover)]:group-hover:w-[260px] [@media(hover:hover)]:group-hover:opacity-100',
+          'transition-all duration-800 ease-[cubic-bezier(0.19,1,0.22,1)]',
+          '[@media(hover:hover)]:group-hover:h-65 [@media(hover:hover)]:group-hover:w-65 [@media(hover:hover)]:group-hover:opacity-100',
           'motion-reduce:hidden',
           style.circle,
         )}
@@ -140,8 +140,8 @@ export function FlowButton({
         <ArrowRight
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute right-3 z-[9] size-3.5 fill-none opacity-100',
-            'transition-all duration-[800ms] ease-[cubic-bezier(0.34,1.56,0.64,1)]',
+            'pointer-events-none absolute right-3 z-9 size-3.5 fill-none opacity-100',
+            'transition-all duration-800 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
             '[@media(hover:hover)]:group-hover:-right-5 [@media(hover:hover)]:group-hover:opacity-0',
             'motion-reduce:hidden',
             style.arrow,
