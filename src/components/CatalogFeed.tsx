@@ -19,6 +19,7 @@ import {
 } from '../services/listenApi.ts';
 import { FlowButton } from './ui/flow-button.tsx';
 import { IconButton } from './ui/icon-button.tsx';
+import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
 
 export type SectionTab = 'Tudo' | 'Recomendado' | 'Em Alta' | 'Curtidas' | 'Histórico';
 
@@ -61,6 +62,8 @@ const SECTION_TABS: SectionTab[] = [
   'Curtidas',
   'Histórico',
 ];
+
+const HOME_ALBUMS_PER_PAGE = 4;
 
 function buildFallbackDiscoveryAlbums(
   trendingTracks: readonly CatalogTrack[],
@@ -109,7 +112,7 @@ function buildFallbackDiscoveryAlbums(
       });
     }
 
-    if (grouped.size >= 8) break;
+    if (grouped.size >= 12) break;
   }
 
   return Array.from(grouped.entries()).map(([key, item], idx) => ({
@@ -194,6 +197,8 @@ export const CatalogFeed = memo(function CatalogFeed({
 }: CatalogFeedProps) {
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [recommendedPage, setRecommendedPage] = useState(0);
+  const [discoveryPage, setDiscoveryPage] = useState(0);
 
   const trimmedQuery = searchQuery.trim();
   const isSearching = trimmedQuery.length >= 2;
@@ -245,11 +250,117 @@ export const CatalogFeed = memo(function CatalogFeed({
     );
   }, [safeShelves, safeAlbums, trendingTracks, discoveryShelf]);
 
+  const recommendedTotalPages = Math.max(
+    1,
+    Math.ceil(safeAlbums.length / HOME_ALBUMS_PER_PAGE),
+  );
+  const discoveryTotalPages = Math.max(
+    1,
+    Math.ceil(discoveryAlbums.length / HOME_ALBUMS_PER_PAGE),
+  );
+
+  const activeRecommendedPage = Math.min(recommendedPage, recommendedTotalPages - 1);
+  const activeDiscoveryPage = Math.min(discoveryPage, discoveryTotalPages - 1);
+
+  const paginatedRecommendedAlbums = useMemo(() => {
+    const start = activeRecommendedPage * HOME_ALBUMS_PER_PAGE;
+    return safeAlbums.slice(start, start + HOME_ALBUMS_PER_PAGE);
+  }, [safeAlbums, activeRecommendedPage]);
+
+  const paginatedDiscoveryAlbums = useMemo(() => {
+    const start = activeDiscoveryPage * HOME_ALBUMS_PER_PAGE;
+    return discoveryAlbums.slice(start, start + HOME_ALBUMS_PER_PAGE);
+  }, [discoveryAlbums, activeDiscoveryPage]);
+
   const showClearHistory =
     section === 'Histórico' &&
     !isSearching &&
     !isShortQuery &&
     historyTracks.length > 0;
+
+  const renderAlbumCards = (albums: readonly RecommendedAlbum[]) => (
+    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {albums.map((album) => (
+        <div key={album.id} className="group space-y-3">
+          <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
+            <button
+              type="button"
+              onClick={() => onOpenAlbum(album)}
+              className="block size-full text-left"
+            >
+              <AlbumArt
+                artworkUrl={album.artworkUrl}
+                alt={album.title}
+                className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
+              />
+            </button>
+            <IconButton
+              label={`Tocar ${album.title}`}
+              variant="solid"
+              size="lg"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlayAlbum(album);
+              }}
+              className="absolute right-4 bottom-4 size-12 opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <Play className="ml-0.5 size-4.5 fill-black text-black" />
+            </IconButton>
+          </div>
+
+          <div className="min-w-0 space-y-0.5">
+            <button
+              type="button"
+              onClick={() => onOpenAlbum(album)}
+              className="block w-full truncate text-left text-base font-semibold leading-snug text-white hover:underline"
+            >
+              {album.title}
+            </button>
+            <p className="truncate text-xs text-zinc-400">
+              Álbum ·{' '}
+              <span
+                onClick={() => onSelectArtist(album.artist)}
+                className="cursor-pointer hover:text-white hover:underline"
+              >
+                {album.artist}
+              </span>
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  const renderPaginatedAlbumSection = (
+    title: string,
+    allAlbums: readonly RecommendedAlbum[],
+    visibleAlbums: readonly RecommendedAlbum[],
+    activePage: number,
+    totalPages: number,
+    onPageChange: (page: number) => void,
+    subtitle?: string,
+  ) => {
+    if (allAlbums.length === 0) return null;
+
+    return (
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight text-white">{title}</h2>
+          {subtitle && <p className="mt-1 text-xs text-zinc-400">{subtitle}</p>}
+        </div>
+
+        {renderAlbumCards(visibleAlbums)}
+
+        {totalPages > 1 && (
+          <MorphingPageDots
+            total={totalPages}
+            activeIndex={activePage}
+            onChange={onPageChange}
+          />
+        )}
+      </section>
+    );
+  };
 
   const renderAlbumGrid = (
     title: string,
@@ -265,57 +376,7 @@ export const CatalogFeed = memo(function CatalogFeed({
           <h2 className="text-2xl font-bold tracking-tight text-white">{title}</h2>
           {subtitle && <p className="mt-1 text-xs text-zinc-400">{subtitle}</p>}
         </div>
-
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {albums.slice(0, maxItems).map((album) => (
-            <div key={album.id} className="group space-y-3">
-              <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(album)}
-                  className="block size-full text-left"
-                >
-                  <AlbumArt
-                    artworkUrl={album.artworkUrl}
-                    alt={album.title}
-                    className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                </button>
-                <IconButton
-                  label={`Tocar ${album.title}`}
-                  variant="solid"
-                  size="lg"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayAlbum(album);
-                  }}
-                  className="absolute right-4 bottom-4 size-12 opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <Play className="ml-0.5 size-4.5 fill-black text-black" />
-                </IconButton>
-              </div>
-
-              <div className="min-w-0 space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(album)}
-                  className="block w-full truncate text-left text-base font-semibold leading-snug text-white hover:underline"
-                >
-                  {album.title}
-                </button>
-                <p className="truncate text-xs text-zinc-400">
-                  Álbum ·{' '}
-                  <span
-                    onClick={() => onSelectArtist(album.artist)}
-                    className="cursor-pointer hover:text-white hover:underline"
-                  >
-                    {album.artist}
-                  </span>
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
+        {renderAlbumCards(albums.slice(0, maxItems))}
       </section>
     );
   };
@@ -703,10 +764,21 @@ export const CatalogFeed = memo(function CatalogFeed({
         ) : section === 'Recomendado' ? (
           <div className="space-y-10">
             {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
-            {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
-            {renderAlbumGrid(
+            {renderPaginatedAlbumSection(
+              'Álbuns recomendados',
+              safeAlbums,
+              paginatedRecommendedAlbums,
+              activeRecommendedPage,
+              recommendedTotalPages,
+              setRecommendedPage,
+            )}
+            {renderPaginatedAlbumSection(
               'Radar de descobertas',
               discoveryAlbums,
+              paginatedDiscoveryAlbums,
+              activeDiscoveryPage,
+              discoveryTotalPages,
+              setDiscoveryPage,
               'Álbuns e lançamentos para explorar fora do óbvio',
             )}
           </div>
@@ -749,10 +821,21 @@ export const CatalogFeed = memo(function CatalogFeed({
         ) : (
           <div className="space-y-10">
             {dailyMixShelf && renderMixShelf(dailyMixShelf, 'Feito para você')}
-            {renderAlbumGrid('Álbuns recomendados', safeAlbums)}
-            {renderAlbumGrid(
+            {renderPaginatedAlbumSection(
+              'Álbuns recomendados',
+              safeAlbums,
+              paginatedRecommendedAlbums,
+              activeRecommendedPage,
+              recommendedTotalPages,
+              setRecommendedPage,
+            )}
+            {renderPaginatedAlbumSection(
               'Radar de descobertas',
               discoveryAlbums,
+              paginatedDiscoveryAlbums,
+              activeDiscoveryPage,
+              discoveryTotalPages,
+              setDiscoveryPage,
               'Álbuns e lançamentos para explorar fora do óbvio',
             )}
 

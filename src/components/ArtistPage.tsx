@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Heart, ListPlus, Play, Radio, Shuffle, X } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
@@ -10,6 +10,7 @@ import {
 } from '../services/listenApi.ts';
 import { FlowButton } from './ui/flow-button.tsx';
 import { IconButton } from './ui/icon-button.tsx';
+import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
 
 const MIN_BANNER_WIDTH = 500;
 const MIN_BANNER_ASPECT_RATIO = 1.0;
@@ -29,6 +30,27 @@ export interface ArtistPageProps {
   onSelectArtist: (artistName: string) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onToggleLike: (track: CatalogTrack) => void;
+}
+
+function useResponsiveAlbumPageSize(): number {
+  const getSize = () => {
+    if (typeof window === 'undefined') return 8;
+    if (window.innerWidth < 640) return 4;
+    if (window.innerWidth < 1024) return 6;
+    return 8;
+  };
+
+  const [pageSize, setPageSize] = useState<number>(getSize);
+
+  useEffect(() => {
+    const onResize = () => {
+      setPageSize(getSize());
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  return pageSize;
 }
 
 function ArtistSkeletonSections() {
@@ -91,6 +113,14 @@ export function ArtistPage({
   onToggleLike,
 }: ArtistPageProps) {
   const [blockedUrls, setBlockedUrls] = useState<Set<string>>(() => new Set());
+  const [lastArtistName, setLastArtistName] = useState<string>(profile.name);
+  const [discographyPage, setDiscographyPage] = useState(0);
+  const albumsPerPage = useResponsiveAlbumPageSize();
+
+  if (profile.name !== lastArtistName) {
+    setLastArtistName(profile.name);
+    setDiscographyPage(0);
+  }
 
   const rawBannerUrl = profile.bannerUrl?.trim() ?? '';
   const rawAvatarUrl = profile.avatarUrl?.trim() ?? '';
@@ -110,10 +140,35 @@ export function ArtistPage({
     setBannerStatus(candidateBannerUrl ? 'loading' : 'fallback');
   }
 
+  const uniqueAlbums = useMemo(() => {
+    const seen = new Set<string>();
+    const list: RecommendedAlbum[] = [];
+
+    for (const album of profile.albums ?? []) {
+      const key = `${(album.artist || profile.name).trim().toLowerCase()}::${album.title
+        .trim()
+        .toLowerCase()}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(album);
+      }
+    }
+
+    return list;
+  }, [profile.albums, profile.name]);
+
+  const totalAlbumPages = Math.max(1, Math.ceil(uniqueAlbums.length / albumsPerPage));
+  const activeDiscographyPage = Math.min(discographyPage, totalAlbumPages - 1);
+
+  const visibleAlbums = useMemo(() => {
+    const start = activeDiscographyPage * albumsPerPage;
+    return uniqueAlbums.slice(start, start + albumsPerPage);
+  }, [uniqueAlbums, activeDiscographyPage, albumsPerPage]);
+
   const allArtistTracks = [
     ...profile.topTracks,
     ...profile.singles,
-    ...profile.albums.flatMap((a) => a.tracks),
+    ...uniqueAlbums.flatMap((a) => a.tracks),
   ];
 
   const markUrlBlocked = (url: string) => {
@@ -326,11 +381,11 @@ export function ArtistPage({
             </section>
           )}
 
-          {profile.albums.length > 0 && (
+          {uniqueAlbums.length > 0 && (
             <section className="space-y-4">
               <h2 className="text-xl font-bold tracking-tight text-white">Álbuns</h2>
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {profile.albums.map((album) => (
+                {visibleAlbums.map((album) => (
                   <div key={album.id} className="group space-y-3">
                     <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-white/10 bg-surface">
                       <button
@@ -372,6 +427,14 @@ export function ArtistPage({
                   </div>
                 ))}
               </div>
+
+              {totalAlbumPages > 1 && (
+                <MorphingPageDots
+                  total={totalAlbumPages}
+                  activeIndex={activeDiscographyPage}
+                  onChange={setDiscographyPage}
+                />
+              )}
             </section>
           )}
 
