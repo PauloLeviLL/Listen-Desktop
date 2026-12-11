@@ -152,20 +152,51 @@ export const ArtistPage = memo(function ArtistPage({
   }
 
   const uniqueAlbums = useMemo(() => {
-    const seen = new Set<string>();
-    const list: RecommendedAlbum[] = [];
+    const map = new Map<string, RecommendedAlbum>();
 
     for (const album of profile.albums ?? []) {
-      const key = `${(album.artist || profile.name).trim().toLowerCase()}::${album.title
-        .trim()
-        .toLowerCase()}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(album);
+      const cleanTitle = (album.title || '').trim();
+      if (!cleanTitle) continue;
+
+      const cleanArtist = (album.artist || profile.name).trim();
+      const key = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+      const existing = map.get(key);
+
+      if (existing) {
+        const seenTracks = new Set(existing.tracks.map((t) => getTrackKey(t)));
+        for (const tr of album.tracks ?? []) {
+          const tk = getTrackKey(tr);
+          if (!seenTracks.has(tk)) {
+            seenTracks.add(tk);
+            existing.tracks.push(tr);
+          }
+        }
+        existing.trackCount = Math.max(existing.tracks.length, album.trackCount ?? 0);
+        if (!existing.artworkUrl && album.artworkUrl) {
+          existing.artworkUrl = album.artworkUrl;
+        }
+      } else {
+        const uniqueTracks: CatalogTrack[] = [];
+        const seenTracks = new Set<string>();
+        for (const tr of album.tracks ?? []) {
+          const tk = getTrackKey(tr);
+          if (!seenTracks.has(tk)) {
+            seenTracks.add(tk);
+            uniqueTracks.push(tr);
+          }
+        }
+        map.set(key, {
+          ...album,
+          title: cleanTitle,
+          artist: cleanArtist,
+          artworkUrl: album.artworkUrl || uniqueTracks[0]?.artworkUrl || '',
+          tracks: uniqueTracks,
+          trackCount: Math.max(uniqueTracks.length, album.trackCount ?? 0),
+        });
       }
     }
 
-    return list;
+    return Array.from(map.values());
   }, [profile.albums, profile.name]);
 
   const totalAlbumPages = Math.max(1, Math.ceil(uniqueAlbums.length / albumsPerPage));
@@ -400,7 +431,12 @@ export const ArtistPage = memo(function ArtistPage({
 
           {uniqueAlbums.length > 0 && (
             <section className="space-y-4">
-              <h2 className="text-xl font-bold tracking-tight text-white">Álbuns</h2>
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-xl font-bold tracking-tight text-white">Álbuns</h2>
+                <span className="text-xs tabular-nums text-zinc-400">
+                  {uniqueAlbums.length} {uniqueAlbums.length === 1 ? 'álbum' : 'álbuns'}
+                </span>
+              </div>
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {visibleAlbums.map((album) => (
                   <div key={album.id} className="group space-y-3">
