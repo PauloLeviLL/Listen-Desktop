@@ -110,17 +110,17 @@ export function TopBar({
   ];
 
   return (
-    <header className="flex h-15.5 shrink-0 items-center justify-between gap-3.5 bg-transparent px-3.5 sm:px-5">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <header className="flex h-15.5 shrink-0 items-center justify-between gap-3.5 bg-transparent px-3.5 sm:px-5 select-none">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
           onClick={onHomeClick}
-          className="flex items-center gap-2 rounded-lg px-2 py-1 text-left transition-opacity hover:opacity-90"
+          className="flex items-center gap-2 rounded-xl px-1.5 py-1 transition-all hover:opacity-95 focus-visible:outline-2 focus-visible:outline-white/40"
         >
-          <ListenLogo className="size-8" showWordmark />
+          <ListenLogo className="h-10.5 w-auto" showWordmark />
         </button>
 
-        <div className="hidden items-center gap-1 sm:flex">
+        <div className="hidden items-center gap-1 sm:flex ml-1">
           <IconButton
             label="Voltar no histórico do navegador"
             size="md"
