@@ -260,9 +260,45 @@ export function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
+/**
+ * Monta a URL de download passando pela API do Listen (?download=1) para evitar
+ * bloqueio de CORS no navegador/WebView ao redirecionar para googlevideo.com.
+ */
+export function resolveTrackDownloadUrl(
+  track: Pick<CatalogTrack, 'externalId' | 'streamUrl'>,
+): string {
+  const rawUrl = (track.streamUrl || '').trim();
+  const externalId = (track.externalId || '').trim();
+
+  if (rawUrl && (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('/'))) {
+    try {
+      const parsed = new URL(rawUrl, API_BASE_URL);
+      if (parsed.pathname.includes('/api/catalog/stream/')) {
+        parsed.searchParams.set('download', '1');
+        return parsed.toString();
+      }
+      if (parsed.origin === new URL(API_BASE_URL).origin) {
+        return parsed.toString();
+      }
+    } catch {
+      // Fallback para montagem explícita com externalId
+    }
+  }
+
+  if (externalId) {
+    return `${API_BASE_URL}/api/catalog/stream/${encodeURIComponent(externalId)}?download=1`;
+  }
+
+  return '';
+}
+
 function normalizeAuthUser(raw: Partial<AuthUser> & { name?: string }): AuthUser {
-  const resolvedDisplayName =
-    (raw.displayName ?? raw.name ?? raw.email?.split('@')[0] ?? 'Conta Listen').trim();
+  const resolvedDisplayName = (
+    raw.displayName ??
+    raw.name ??
+    raw.email?.split('@')[0] ??
+    'Conta Listen'
+  ).trim();
 
   return {
     id: raw.id ?? '',
@@ -818,7 +854,12 @@ export async function reorderPlaylistTracks(
       'Content-Type': 'application/json',
       ...authHeaders(),
     },
-    body: JSON.stringify({ tracks }),
+    body: JSON.stringify({
+      tracks: tracks.map((t) => ({
+        provider: t.provider,
+        externalId: t.externalId,
+      })),
+    }),
   });
   if (!res.ok) throw new Error('Falha ao reordenar faixas da playlist');
   invalidateCacheByPrefix(`playlists:detail:${playlistId}`);
@@ -865,6 +906,7 @@ export async function recordSearchQuery(query: string): Promise<void> {
     },
     body: JSON.stringify({ query }),
   });
+  if (res.status === 404) return;
   if (!res.ok) throw new Error('Falha ao registrar busca');
 }
 
@@ -888,5 +930,6 @@ export async function savePlaybackSession(
     },
     body: JSON.stringify(payload),
   });
+  if (res.status === 404) return;
   if (!res.ok) throw new Error('Falha ao salvar sessão de reprodução');
 }

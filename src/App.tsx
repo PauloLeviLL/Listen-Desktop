@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListPlus, Play, X } from 'lucide-react';
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
@@ -43,6 +43,7 @@ import {
   recordSearchQuery,
   removeTrackFromPlaylist,
   reorderPlaylistTracks,
+  resolveTrackDownloadUrl,
   savePlaybackSession,
   searchCatalogOverview,
   setStoredToken,
@@ -61,6 +62,14 @@ import {
   type RecommendedAlbum,
   type RepeatMode,
 } from './services/listenApi';
+import {
+  cacheAudioFromStream,
+  downloadedRecordToCatalogTrack,
+  downloadTrackToDevice,
+  getPlaybackAudioObjectUrl,
+  listDownloadedTracks,
+  type DownloadedTrackRecord,
+} from './services/mediaStorage';
 import { setSavedPlaylistCover } from './services/playlistCoverStorage';
 
 const EMPTY_OVERVIEW: CatalogSearchOverview = {
@@ -91,6 +100,8 @@ export function App() {
   const reportedCompletionKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef(0);
   const artistRequestIdRef = useRef(0);
+  const playbackRequestIdRef = useRef(0);
+  const activeBlobUrlRef = useRef<string | null>(null);
   const consumedDeepLinkTokensRef = useRef<Set<string>>(new Set());
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -109,6 +120,7 @@ export function App() {
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
   const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
+  const [downloadedRecords, setDownloadedRecords] = useState<DownloadedTrackRecord[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
 
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
@@ -144,8 +156,45 @@ export function App() {
       ? []
       : lyricsState.lines;
 
+  const combinedLocalTracks = useMemo(() => {
+    const downloadedAsTracks = downloadedRecords.map(downloadedRecordToCatalogTrack);
+    const seen = new Set<string>();
+    const merged: CatalogTrack[] = [];
+
+    for (const item of [...downloadedAsTracks, ...localTracks]) {
+      const k = getTrackKey(item);
+      if (!seen.has(k)) {
+        seen.add(k);
+        merged.push(item);
+      }
+    }
+
+    return merged;
+  }, [downloadedRecords, localTracks]);
+
   const notify = useCallback((message: string) => {
     setToast(message);
+  }, []);
+
+  const releaseActiveBlobUrl = useCallback(() => {
+    if (activeBlobUrlRef.current && activeBlobUrlRef.current.startsWith('blob:')) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      releaseActiveBlobUrl();
+    };
+  }, [releaseActiveBlobUrl]);
+
+  useEffect(() => {
+    void listDownloadedTracks()
+      .then((records) => {
+        setDownloadedRecords(records);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -180,42 +229,56 @@ export function App() {
     };
   }, [currentTrack, currentKey]);
 
-  const syncUserLibrary = useCallback(async (forceRefresh = false) => {
-    const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
-      getLikedTracks(forceRefresh),
-      getPlaylists(forceRefresh),
-      getPlaybackHistory(forceRefresh),
-      getRecommendations(forceRefresh).catch(() => ({ shelves: [], albums: [] })),
-      getPlaybackSession().catch(() => null),
-    ]);
+  const syncUserLibrary = useCallback(
+    async (forceRefresh = false) => {
+      const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
+        getLikedTracks(forceRefresh),
+        getPlaylists(forceRefresh),
+        getPlaybackHistory(forceRefresh),
+        getRecommendations(forceRefresh).catch(() => ({ shelves: [], albums: [] })),
+        getPlaybackSession().catch(() => null),
+      ]);
 
-    setLikedTracks(likesData);
-    setLikedIds(new Set(likesData.map((item) => item.externalId)));
-    setPlaylists(playlistsData);
-    setHistoryTracks(historyData);
-    setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
-    setRecommendedAlbums(Array.isArray(recsData?.albums) ? recsData.albums : []);
+      setLikedTracks(likesData);
+      setLikedIds(new Set(likesData.map((item) => item.externalId)));
+      setPlaylists(playlistsData);
+      setHistoryTracks(historyData);
+      setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
+      setRecommendedAlbums(Array.isArray(recsData?.albums) ? recsData.albums : []);
 
-    if (sessionData) {
-      if (sessionData.queue.length > 0) {
-        setQueue(sessionData.queue);
-      }
-      if (sessionData.currentTrack) {
-        setCurrentTrack(sessionData.currentTrack);
-        setCurrentTime(sessionData.positionSeconds || 0);
-        setDuration(sessionData.currentTrack.durationSeconds || 0);
-        if (audioRef.current) {
-          audioRef.current.src = sessionData.currentTrack.streamUrl;
-          audioRef.current.load();
-          if (sessionData.positionSeconds > 0) {
-            audioRef.current.currentTime = sessionData.positionSeconds;
+      if (sessionData) {
+        if (sessionData.queue.length > 0) {
+          setQueue(sessionData.queue);
+        }
+        if (sessionData.currentTrack) {
+          setCurrentTrack(sessionData.currentTrack);
+          setCurrentTime(sessionData.positionSeconds || 0);
+          setDuration(sessionData.currentTrack.durationSeconds || 0);
+          if (audioRef.current) {
+            const localPlayback = await getPlaybackAudioObjectUrl(sessionData.currentTrack);
+            if (localPlayback) {
+              releaseActiveBlobUrl();
+              if (localPlayback.url.startsWith('blob:')) {
+                activeBlobUrlRef.current = localPlayback.url;
+              }
+              audioRef.current.src = localPlayback.url;
+            } else if (sessionData.currentTrack.streamUrl) {
+              audioRef.current.src = sessionData.currentTrack.streamUrl;
+            }
+            if (audioRef.current.src) {
+              audioRef.current.load();
+              if (sessionData.positionSeconds > 0) {
+                audioRef.current.currentTime = sessionData.positionSeconds;
+              }
+            }
           }
         }
+        setShuffle(sessionData.shuffle);
+        setRepeat(sessionData.repeatMode);
       }
-      setShuffle(sessionData.shuffle);
-      setRepeat(sessionData.repeatMode);
-    }
-  }, []);
+    },
+    [releaseActiveBlobUrl],
+  );
 
   useEffect(() => {
     let active = true;
@@ -371,21 +434,47 @@ export function App() {
     audio.volume = Math.min(1, Math.max(0, volume / 100));
   }, [volume, muted]);
 
+  const persistSessionNow = useCallback(
+    (posSeconds?: number) => {
+      if (!currentUser || !getStoredToken()) return;
+      const effectivePos =
+        typeof posSeconds === 'number'
+          ? posSeconds
+          : audioRef.current?.currentTime ?? currentTime;
+
+      const safeTrack =
+        currentTrack && !currentTrack.isLocal ? currentTrack : null;
+
+      void savePlaybackSession({
+        currentTrack: safeTrack,
+        positionSeconds: Math.max(0, Math.floor(effectivePos)),
+        shuffle,
+        repeatMode: repeat,
+        queue: queue.filter((item) => !item.isLocal),
+      }).catch(() => {});
+    },
+    [currentUser, currentTrack, currentTime, shuffle, repeat, queue],
+  );
+
   useEffect(() => {
     if (!currentUser || !getStoredToken()) return;
 
     const timer = window.setTimeout(() => {
-      void savePlaybackSession({
-        currentTrack,
-        positionSeconds: currentTime,
-        shuffle,
-        repeatMode: repeat,
-        queue,
-      }).catch(() => {});
-    }, 1500);
+      persistSessionNow();
+    }, 800);
 
     return () => window.clearTimeout(timer);
-  }, [currentUser, currentTrack, currentTime, shuffle, repeat, queue]);
+  }, [currentUser, currentTrack, shuffle, repeat, queue, persistSessionNow]);
+
+  useEffect(() => {
+    if (!currentUser || !getStoredToken() || !isPlaying) return;
+
+    const interval = window.setInterval(() => {
+      persistSessionNow();
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [currentUser, isPlaying, persistSessionNow]);
 
   const flushTrackTelemetry = useCallback(
     (
@@ -455,6 +544,7 @@ export function App() {
           await audio.play().catch(() => {});
         } else {
           audio.pause();
+          persistSessionNow(audio.currentTime);
         }
         return;
       }
@@ -463,6 +553,7 @@ export function App() {
         flushTrackTelemetry(currentTrack, audio.currentTime, audio.duration || duration, false);
       }
 
+      const reqId = ++playbackRequestIdRef.current;
       reportedCompletionKeyRef.current = null;
       setCurrentTrack(track);
       setCurrentTime(0);
@@ -470,15 +561,95 @@ export function App() {
       setError(null);
 
       try {
-        audio.src = track.streamUrl;
+        let playbackUrl = track.streamUrl || '';
+        let hasLocalOrCached = Boolean(track.isLocal);
+
+        if (track.isLocal) {
+          const localPlayback = await getPlaybackAudioObjectUrl(track);
+          if (reqId !== playbackRequestIdRef.current) {
+            if (localPlayback?.url.startsWith('blob:')) {
+              URL.revokeObjectURL(localPlayback.url);
+            }
+            return;
+          }
+          if (!localPlayback?.url) {
+            throw new Error('Não foi possível carregar o arquivo de áudio local.');
+          }
+          playbackUrl = localPlayback.url;
+        } else {
+          const localPlayback = await getPlaybackAudioObjectUrl(track);
+          if (reqId !== playbackRequestIdRef.current) {
+            if (localPlayback?.url.startsWith('blob:')) {
+              URL.revokeObjectURL(localPlayback.url);
+            }
+            return;
+          }
+          if (localPlayback?.url) {
+            playbackUrl = localPlayback.url;
+            hasLocalOrCached = true;
+          }
+        }
+
+        if (!playbackUrl) {
+          throw new Error('URL de reprodução indisponível para esta faixa.');
+        }
+
+        releaseActiveBlobUrl();
+        if (playbackUrl.startsWith('blob:')) {
+          activeBlobUrlRef.current = playbackUrl;
+        }
+
+        audio.src = playbackUrl;
         audio.load();
         await audio.play();
-        pushTrackToHistory(track);
+        if (reqId !== playbackRequestIdRef.current) return;
+
+        if (!track.isLocal) {
+          pushTrackToHistory(track);
+          if (!hasLocalOrCached) {
+            const proxyUrl = resolveTrackDownloadUrl(track);
+            if (proxyUrl) {
+              void cacheAudioFromStream(track, proxyUrl).catch(() => {});
+            }
+          }
+        }
       } catch (err) {
+        if (reqId !== playbackRequestIdRef.current) return;
         setError(err instanceof Error ? err.message : 'Falha ao reproduzir áudio');
       }
     },
-    [currentTrack, duration, flushTrackTelemetry, pushTrackToHistory],
+    [
+      currentTrack,
+      duration,
+      flushTrackTelemetry,
+      persistSessionNow,
+      pushTrackToHistory,
+      releaseActiveBlobUrl,
+    ],
+  );
+
+  const handleDownloadTrack = useCallback(
+    async (track: CatalogTrack) => {
+      if (track.isLocal) return;
+      notify(`Baixando "${track.title}"...`);
+      try {
+        const result = await downloadTrackToDevice(track);
+        if (result.record) {
+          setDownloadedRecords((prev) => {
+            const filtered = prev.filter((item) => item.key !== result.record!.key);
+            return [result.record!, ...filtered];
+          });
+        }
+        notify(
+          result.mode === 'tauri'
+            ? `Baixado para Locais: ${result.fileName}`
+            : `Download iniciado: ${result.fileName}`,
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Não foi possível baixar a faixa');
+      }
+    },
+    [notify],
   );
 
   const handleOpenAlbum = useCallback(
@@ -685,7 +856,10 @@ export function App() {
       }
     };
     const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
+    const onPause = () => {
+      setIsPlaying(false);
+      persistSessionNow(audio.currentTime);
+    };
     const onEnded = () => handleNext(true);
 
     audio.addEventListener('timeupdate', onTimeUpdate);
@@ -701,7 +875,7 @@ export function App() {
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
     };
-  }, [currentTrack, duration, flushTrackTelemetry, handleNext]);
+  }, [currentTrack, duration, flushTrackTelemetry, handleNext, persistSessionNow]);
 
   const handleTogglePlayPause = useCallback(() => {
     const audio = audioRef.current;
@@ -713,12 +887,16 @@ export function App() {
     }
   }, [currentTrack]);
 
-  const handleSeek = useCallback((seconds: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = seconds;
-    setCurrentTime(seconds);
-  }, []);
+  const handleSeek = useCallback(
+    (seconds: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.currentTime = seconds;
+      setCurrentTime(seconds);
+      persistSessionNow(seconds);
+    },
+    [persistSessionNow],
+  );
 
   const handleNowPlayingItemPress = useCallback(
     (target: NowPlayingClickTarget) => {
@@ -983,6 +1161,11 @@ export function App() {
       if (filter === 'Playlists' && (!currentUser || !getStoredToken())) {
         setAuthModalOpen(true);
         return;
+      }
+      if (filter === 'Locais') {
+        void listDownloadedTracks()
+          .then((records) => setDownloadedRecords(records))
+          .catch(() => {});
       }
       setSidebarFilter(filter);
     },
@@ -1511,6 +1694,7 @@ export function App() {
                   likedIds={likedIds}
                   onSelectSection={setSection}
                   onPlayTrack={(track, list) => void playTrackItem(track, list)}
+                  onDownloadTrack={(track) => void handleDownloadTrack(track)}
                   onOpenAlbum={(album) => handleOpenAlbum(album, false)}
                   onPlayAlbum={(album) => handleOpenAlbum(album, true)}
                   onQueueTrack={handleQueueTrack}
@@ -1533,7 +1717,7 @@ export function App() {
             expanded={libraryOpen}
             likedTracks={likedTracks}
             trendingTracks={trendingTracks}
-            localTracks={localTracks}
+            localTracks={combinedLocalTracks}
             playlists={playlists}
             selectedPlaylistId={activePlaylist?.id ?? null}
             activeFilter={sidebarFilter}

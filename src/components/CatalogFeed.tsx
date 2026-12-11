@@ -1,6 +1,7 @@
 import { memo, useMemo, useState } from 'react';
 import {
   Clock,
+  Download,
   Heart,
   ListPlus,
   Play,
@@ -45,6 +46,7 @@ export interface CatalogFeedProps {
   likedIds: Set<string>;
   onSelectSection: (section: SectionTab) => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
+  onDownloadTrack: (track: CatalogTrack) => void;
   onOpenAlbum: (album: RecommendedAlbum) => void;
   onPlayAlbum: (album: RecommendedAlbum) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
@@ -66,7 +68,7 @@ const SECTION_TABS: SectionTab[] = [
 
 const HOME_ALBUMS_PER_PAGE = 4;
 
-function buildFallbackDiscoveryAlbums(
+function buildDiscoveryAlbums(
   trendingTracks: readonly CatalogTrack[],
   recommendedAlbums: readonly RecommendedAlbum[],
   discoveryTracks: readonly CatalogTrack[],
@@ -87,16 +89,16 @@ function buildFallbackDiscoveryAlbums(
 
   for (const track of sourceTracks) {
     const cleanArtist = (track.artist || 'Artista').trim();
+    const rawAlbum = (track.album || '').trim();
     const hasRealAlbum =
-      Boolean(track.album) &&
-      track.album.trim().toLowerCase() !== 'youtube' &&
-      track.album.trim().toLowerCase() !== track.title.trim().toLowerCase();
+      Boolean(rawAlbum) &&
+      rawAlbum.toLowerCase() !== 'youtube' &&
+      rawAlbum.toLowerCase() !== 'biblioteca local' &&
+      rawAlbum.toLowerCase() !== track.title.trim().toLowerCase();
 
-    const albumTitle = hasRealAlbum
-      ? track.album.trim()
-      : `${track.title.trim()} — Descoberta`;
-    const key = `${albumTitle.toLowerCase()}::${cleanArtist.toLowerCase()}`;
+    if (!hasRealAlbum) continue;
 
+    const key = `${rawAlbum.toLowerCase()}::${cleanArtist.toLowerCase()}`;
     if (existingAlbumKeys.has(key)) continue;
 
     const current = grouped.get(key);
@@ -106,7 +108,7 @@ function buildFallbackDiscoveryAlbums(
       }
     } else {
       grouped.set(key, {
-        title: albumTitle,
+        title: rawAlbum,
         artist: cleanArtist,
         artworkUrl: track.artworkUrl || '',
         tracks: [track],
@@ -186,6 +188,7 @@ export const CatalogFeed = memo(function CatalogFeed({
   likedIds,
   onSelectSection,
   onPlayTrack,
+  onDownloadTrack,
   onOpenAlbum,
   onPlayAlbum,
   onQueueTrack,
@@ -237,14 +240,14 @@ export const CatalogFeed = memo(function CatalogFeed({
       Array.isArray(shelfAlbumCandidate.tracks) &&
       shelfAlbumCandidate.tracks.length > 0
     ) {
-      return buildFallbackDiscoveryAlbums(
+      return buildDiscoveryAlbums(
         trendingTracks,
         safeAlbums,
         shelfAlbumCandidate.tracks,
       );
     }
 
-    return buildFallbackDiscoveryAlbums(
+    return buildDiscoveryAlbums(
       trendingTracks,
       safeAlbums,
       discoveryShelf?.tracks ?? [],
@@ -459,6 +462,16 @@ export const CatalogFeed = memo(function CatalogFeed({
         >
           <ListPlus className="size-4" />
         </IconButton>
+
+        {!track.isLocal && (
+          <IconButton
+            label="Baixar faixa"
+            size="sm"
+            onClick={() => onDownloadTrack(track)}
+          >
+            <Download className="size-4" />
+          </IconButton>
+        )}
 
         {!track.isLocal && (
           <IconButton

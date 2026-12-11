@@ -341,7 +341,7 @@ export function LibraryDock({
                 {sidebarList.length === 0 && (
                   <p className="px-2 py-6 text-center text-xs text-zinc-400">
                     {activeFilter === 'Locais'
-                      ? 'Nenhum arquivo local importado.'
+                      ? 'Nenhuma faixa baixada ou arquivo local encontrado.'
                       : 'Nenhuma faixa por aqui.'}
                   </p>
                 )}
@@ -359,16 +359,16 @@ export function LibraryDock({
                         currentTrackKey === key ? 'bg-white/8' : 'hover:bg-white/5'
                       }`}
                     >
-                      {track.isLocal && !track.artworkUrl ? (
-                        <span className="grid size-11 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
-                          <FileAudio className="size-4.5 text-zinc-300" />
-                        </span>
-                      ) : (
+                      {track.artworkUrl ? (
                         <AlbumArt
                           artworkUrl={track.artworkUrl}
                           alt={track.title}
                           className="size-11 rounded-md"
                         />
+                      ) : (
+                        <span className="grid size-11 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
+                          <FileAudio className="size-4.5 text-zinc-300" />
+                        </span>
                       )}
 
                       <span className="min-w-0 flex-1">
@@ -383,6 +383,7 @@ export function LibraryDock({
                         </span>
                         <span className="mt-0.5 block truncate text-xs text-zinc-400">
                           {track.artist}
+                          {activeFilter === 'Locais' && track.album ? ` · ${track.album}` : ''}
                         </span>
                       </span>
 
