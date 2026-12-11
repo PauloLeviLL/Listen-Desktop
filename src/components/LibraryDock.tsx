@@ -1,15 +1,21 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  AlertCircle,
+  Check,
   ChevronDown,
+  Disc3,
   FileAudio,
   Flame,
   FolderOpen,
   Heart,
   Library,
   ListMusic,
+  Loader2,
   Pin,
   Plus,
+  RotateCcw,
   Search,
+  X,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
@@ -17,10 +23,18 @@ import {
   type CatalogTrack,
   type PlaylistSummary,
 } from '../services/listenApi.ts';
+import {
+  computeCollectionSummary,
+  type OfflineCollectionEntry,
+  type TrackDownloadEntry,
+} from '../services/offlineDownloads.ts';
+import type { DownloadedTrackRecord } from '../services/mediaStorage.ts';
 import { IconButton } from './ui/icon-button.tsx';
 import { Dock, DockIcon, DockItem, DockLabel } from './ui/dock.tsx';
 
 export type SidebarFilter = 'Curtidas' | 'Em alta' | 'Playlists' | 'Locais';
+
+type LocalCategoryFilter = 'Tudo' | 'Músicas' | 'Álbuns' | 'Playlists';
 
 const SIDEBAR_FILTERS: {
   id: SidebarFilter;
@@ -33,11 +47,21 @@ const SIDEBAR_FILTERS: {
   { id: 'Locais', label: 'Locais', icon: FolderOpen },
 ];
 
+const LOCAL_CATEGORIES: LocalCategoryFilter[] = [
+  'Tudo',
+  'Músicas',
+  'Álbuns',
+  'Playlists',
+];
+
 interface LibraryDockProps {
   expanded: boolean;
   likedTracks: readonly CatalogTrack[];
   trendingTracks: readonly CatalogTrack[];
   localTracks: readonly CatalogTrack[];
+  downloadEntries: Readonly<Record<string, TrackDownloadEntry>>;
+  offlineCollections: Readonly<Record<string, OfflineCollectionEntry>>;
+  downloadedRecords: Readonly<Record<string, DownloadedTrackRecord>>;
   playlists: readonly PlaylistSummary[];
   selectedPlaylistId: string | null;
   activeFilter: SidebarFilter | null;
@@ -52,6 +76,10 @@ interface LibraryDockProps {
   onFocusSearch: () => void;
   onImportLocalFiles: (files: FileList) => void;
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
+  onRetryTrackDownload: (track: CatalogTrack) => void;
+  onCancelTrackDownload: (trackKey: string) => void;
+  onRetryCollectionFailed: (collectionId: string) => void;
+  onNotify: (message: string) => void;
 }
 
 export function LibraryDock({
@@ -59,6 +87,9 @@ export function LibraryDock({
   likedTracks,
   trendingTracks,
   localTracks,
+  downloadEntries,
+  offlineCollections,
+  downloadedRecords,
   playlists,
   selectedPlaylistId,
   activeFilter,
@@ -73,11 +104,17 @@ export function LibraryDock({
   onFocusSearch,
   onImportLocalFiles,
   onPlayTrack,
+  onRetryTrackDownload,
+  onCancelTrackDownload,
+  onRetryCollectionFailed,
+  onNotify,
 }: LibraryDockProps) {
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
   const [newName, setNewName] = useState('');
   const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [localCategory, setLocalCategory] = useState<LocalCategoryFilter>('Tudo');
+  const [expandedCollectionId, setExpandedCollectionId] = useState<string | null>(null);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -101,6 +138,23 @@ export function LibraryDock({
   };
 
   const showingPlaylists = activeFilter === 'Playlists';
+  const showingLocais = activeFilter === 'Locais';
+
+  const albumCollections = useMemo(
+    () =>
+      Object.values(offlineCollections)
+        .filter((c) => c.kind === 'album')
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [offlineCollections],
+  );
+
+  const playlistCollections = useMemo(
+    () =>
+      Object.values(offlineCollections)
+        .filter((c) => c.kind === 'playlist')
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [offlineCollections],
+  );
 
   const sidebarList: readonly CatalogTrack[] =
     activeFilter === 'Locais'
@@ -115,6 +169,283 @@ export function LibraryDock({
     if (!expanded) {
       onToggleExpanded(true);
     }
+  };
+
+  const renderTrackStatusBadge = (track: CatalogTrack) => {
+    if (track.isLocal && track.provider === 'local') {
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-2xs font-medium text-emerald-300">
+          <Check className="size-3" />
+          <span>Local</span>
+        </span>
+      );
+    }
+
+    const key = getTrackKey(track);
+    const entry = downloadEntries[key];
+    const hasValidRecord = Boolean(
+      downloadedRecords[key] && downloadedRecords[key].sizeBytes >= 1024,
+    );
+
+    if (entry?.status === 'downloading' || entry?.status === 'queued') {
+      const pctText =
+        typeof entry.percent === 'number' ? ` ${Math.round(entry.percent)}%` : '';
+      return (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/8 px-2 py-0.5 text-2xs font-medium text-zinc-200">
+            <Loader2 className="size-3 animate-spin" />
+            <span>Baixando...{pctText}</span>
+          </span>
+          <button
+            type="button"
+            title="Cancelar download"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCancelTrackDownload(key);
+            }}
+            className="rounded-full p-1 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    if (entry?.status === 'error') {
+      return (
+        <div className="flex shrink-0 items-center gap-1">
+          <span
+            title={entry.errorMessage || 'Falha no download'}
+            className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-2xs font-medium text-red-300"
+          >
+            <AlertCircle className="size-3" />
+            <span>Falhou</span>
+          </span>
+          <button
+            type="button"
+            title="Tentar novamente"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryTrackDownload(track);
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-2xs font-medium text-white transition-colors hover:bg-white/20"
+          >
+            <RotateCcw className="size-3" />
+            <span>Repetir</span>
+          </button>
+        </div>
+      );
+    }
+
+    if (entry?.status === 'cancelled') {
+      return (
+        <button
+          type="button"
+          title="Retomar download"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRetryTrackDownload(track);
+          }}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-white/8 px-2 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:bg-white/15 hover:text-white"
+        >
+          <RotateCcw className="size-3" />
+          <span>Cancelado · Baixar</span>
+        </button>
+      );
+    }
+
+    if (hasValidRecord || entry?.status === 'completed') {
+      return (
+        <span
+          title="Disponível offline"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-2xs font-medium text-emerald-300"
+        >
+          <Check className="size-3" />
+          <span>Offline</span>
+        </span>
+      );
+    }
+
+    return null;
+  };
+
+  const renderLocalTrackRow = (
+    track: CatalogTrack,
+    contextList: readonly CatalogTrack[],
+    compact = false,
+  ) => {
+    const key = getTrackKey(track);
+    const entry = downloadEntries[key];
+    const hasValidRecord = Boolean(
+      downloadedRecords[key] && downloadedRecords[key].sizeBytes >= 1024,
+    );
+    const isLocalFile = Boolean(track.isLocal && track.provider === 'local' && track.streamUrl);
+    const isAvailableOffline = isLocalFile || hasValidRecord || entry?.status === 'completed';
+    const isInProgress = entry?.status === 'downloading' || entry?.status === 'queued';
+    const playingNow = currentTrackKey === key && isPlaying;
+
+    return (
+      <div
+        key={key}
+        className={`flex items-center justify-between gap-2.5 rounded-lg p-2 transition-colors ${
+          isInProgress ? 'opacity-65' : ''
+        } ${currentTrackKey === key ? 'bg-white/8' : 'hover:bg-white/5'}`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (!isAvailableOffline) {
+              if (entry?.status === 'error') {
+                onNotify('Esta faixa falhou no download. Clique em Repetir.');
+              } else if (entry?.status === 'cancelled') {
+                onNotify('Download cancelado. Clique para baixar novamente.');
+              } else {
+                onNotify('Aguarde a conclusão do download para reproduzir offline.');
+              }
+              return;
+            }
+            onPlayTrack(track, contextList);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          {track.artworkUrl ? (
+            <AlbumArt
+              artworkUrl={track.artworkUrl}
+              alt={track.title}
+              className={`${compact ? 'size-9' : 'size-11'} shrink-0 rounded-md`}
+            />
+          ) : (
+            <span
+              className={`grid ${compact ? 'size-9' : 'size-11'} shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]`}
+            >
+              <FileAudio className="size-4 text-zinc-300" />
+            </span>
+          )}
+
+          <span className="min-w-0 flex-1">
+            <span
+              className={`block truncate text-sm ${
+                playingNow ? 'font-semibold text-white' : 'font-medium text-zinc-100'
+              }`}
+            >
+              {track.title}
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-zinc-400">
+              {track.artist}
+              {!compact && track.album ? ` · ${track.album}` : ''}
+            </span>
+          </span>
+        </button>
+
+        {renderTrackStatusBadge(track)}
+
+        {playingNow && (
+          <span
+            className="flex h-3.5 shrink-0 items-end gap-0.5 pr-1"
+            aria-label="Tocando"
+          >
+            <span className="eq-bar-live h-3 w-0.5 bg-white" />
+            <span
+              className="eq-bar-live h-3.5 w-0.5 bg-white"
+              style={{ animationDelay: '0.2s' }}
+            />
+            <span
+              className="eq-bar-live h-2.5 w-0.5 bg-white"
+              style={{ animationDelay: '0.4s' }}
+            />
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const renderCollectionCard = (col: OfflineCollectionEntry) => {
+    const summary = computeCollectionSummary(
+      col,
+      downloadEntries as Record<string, TrackDownloadEntry>,
+      downloadedRecords as Record<string, DownloadedTrackRecord>,
+    );
+    const isExpanded = expandedCollectionId === col.id;
+    const colTracks = col.trackKeys
+      .map((k) => col.tracksByKey[k])
+      .filter((t): t is CatalogTrack => Boolean(t));
+
+    return (
+      <div
+        key={col.id}
+        className="rounded-xl border border-white/8 bg-[#141418] p-2.5 transition-colors"
+      >
+        <div className="flex items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              setExpandedCollectionId((prev) => (prev === col.id ? null : col.id))
+            }
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          >
+            {col.artworkUrl ? (
+              <AlbumArt
+                artworkUrl={col.artworkUrl}
+                alt={col.title}
+                className="size-11 shrink-0 rounded-md"
+              />
+            ) : (
+              <span className="grid size-11 shrink-0 place-items-center rounded-md border border-white/10 bg-[#1e1e24]">
+                {col.kind === 'album' ? (
+                  <Disc3 className="size-4.5 text-zinc-300" />
+                ) : (
+                  <ListMusic className="size-4.5 text-zinc-300" />
+                )}
+              </span>
+            )}
+
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-semibold text-white">
+                {col.title}
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-zinc-400">
+                {col.kind === 'album' ? 'Álbum' : 'Playlist'} · {summary.label}
+              </span>
+            </span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {summary.failedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onRetryCollectionFailed(col.id)}
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-2xs font-medium text-white hover:bg-white/20"
+              >
+                <RotateCcw className="size-3" />
+                <span>Repetir falhas ({summary.failedCount})</span>
+              </button>
+            )}
+
+            {summary.status === 'completed' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-2xs font-medium text-emerald-300">
+                <Check className="size-3" />
+                <span>Offline</span>
+              </span>
+            ) : summary.status === 'downloading' || summary.status === 'queued' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/8 px-2 py-0.5 text-2xs font-medium text-zinc-200">
+                <Loader2 className="size-3 animate-spin" />
+                <span>Baixando...</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/6 px-2 py-0.5 text-2xs font-medium text-zinc-300">
+                <span>{summary.completedCount}/{summary.totalCount}</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        {isExpanded && colTracks.length > 0 && (
+          <div className="mt-2.5 space-y-1 border-t border-white/8 pt-2">
+            {colTracks.map((t) => renderLocalTrackRow(t, colTracks, true))}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -135,7 +466,9 @@ export function LibraryDock({
                 ·{' '}
                 {showingPlaylists
                   ? `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`
-                  : `${sidebarList.length} ${sidebarList.length === 1 ? 'faixa' : 'faixas'}`}
+                  : showingLocais
+                    ? `${localTracks.length} músicas · ${albumCollections.length} álbuns · ${playlistCollections.length} playlists`
+                    : `${sidebarList.length} ${sidebarList.length === 1 ? 'faixa' : 'faixas'}`}
               </span>
             </button>
 
@@ -273,8 +606,30 @@ export function LibraryDock({
             })}
           </div>
 
-          <div className="max-h-72 space-y-1 overflow-y-auto px-2.5 pb-3.5">
-            {!showingPlaylists && activeFilter !== 'Locais' && (
+          {showingLocais && (
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-white/6 px-4.5 pb-2.5">
+              {LOCAL_CATEGORIES.map((cat) => {
+                const active = localCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setLocalCategory(cat)}
+                    className={`rounded-full px-3 py-1 text-2xs font-medium transition-colors ${
+                      active
+                        ? 'bg-zinc-200 text-black'
+                        : 'bg-[#17171b] text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="max-h-72 space-y-2 overflow-y-auto px-2.5 pb-3.5">
+            {!showingPlaylists && !showingLocais && (
               <button
                 type="button"
                 onClick={() => {
@@ -336,13 +691,56 @@ export function LibraryDock({
                   );
                 })
               )
+            ) : showingLocais ? (
+              <div className="space-y-3 pt-1">
+                {(localCategory === 'Tudo' || localCategory === 'Álbuns') &&
+                  albumCollections.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="px-2 text-2xs font-semibold uppercase tracking-wider text-zinc-400">
+                        Álbuns
+                      </p>
+                      {albumCollections.map(renderCollectionCard)}
+                    </div>
+                  )}
+
+                {(localCategory === 'Tudo' || localCategory === 'Playlists') &&
+                  playlistCollections.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="px-2 text-2xs font-semibold uppercase tracking-wider text-zinc-400">
+                        Playlists
+                      </p>
+                      {playlistCollections.map(renderCollectionCard)}
+                    </div>
+                  )}
+
+                {(localCategory === 'Tudo' || localCategory === 'Músicas') && (
+                  <div className="space-y-1">
+                    <p className="px-2 text-2xs font-semibold uppercase tracking-wider text-zinc-400">
+                      Músicas
+                    </p>
+                    {localTracks.length === 0 ? (
+                      <p className="px-2 py-4 text-center text-xs text-zinc-400">
+                        Nenhuma música individual ou arquivo local ainda.
+                      </p>
+                    ) : (
+                      localTracks.map((track) => renderLocalTrackRow(track, localTracks))
+                    )}
+                  </div>
+                )}
+
+                {localTracks.length === 0 &&
+                  albumCollections.length === 0 &&
+                  playlistCollections.length === 0 && (
+                    <p className="px-2 py-6 text-center text-xs text-zinc-400">
+                      Nenhum conteúdo offline encontrado na aba Locais.
+                    </p>
+                  )}
+              </div>
             ) : (
               <>
                 {sidebarList.length === 0 && (
                   <p className="px-2 py-6 text-center text-xs text-zinc-400">
-                    {activeFilter === 'Locais'
-                      ? 'Nenhuma faixa baixada ou arquivo local encontrado.'
-                      : 'Nenhuma faixa por aqui.'}
+                    Nenhuma faixa por aqui.
                   </p>
                 )}
 
@@ -383,7 +781,6 @@ export function LibraryDock({
                         </span>
                         <span className="mt-0.5 block truncate text-xs text-zinc-400">
                           {track.artist}
-                          {activeFilter === 'Locais' && track.album ? ` · ${track.album}` : ''}
                         </span>
                       </span>
 

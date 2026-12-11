@@ -4,6 +4,7 @@ import { getTrackKey, resolveTrackDownloadUrl } from './listenApi';
 const AUDIO_CACHE_NAME = 'listen-audio-cache-v1';
 const META_STORAGE_KEY = 'listen.audio.cache.meta.v1';
 const DOWNLOAD_INDEX_STORAGE_KEY = 'listen.audio.downloads.v1';
+const OFFLINE_STATE_STORAGE_KEY = 'listen.offline.library.v1';
 const MAX_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB
 
 interface CachedAudioMeta {
@@ -28,6 +29,18 @@ export interface DownloadedTrackRecord {
   localPath: string;
   sizeBytes: number;
   downloadedAt: number;
+  validated?: boolean;
+}
+
+export interface RustDownloadProgressEvent {
+  downloadId: string;
+  key: string;
+  status: 'downloading' | 'completed' | 'error' | 'cancelled' | string;
+  bytesReceived: number;
+  totalBytes: number | null;
+  percent: number | null;
+  message: string | null;
+  record: DownloadedTrackRecord | null;
 }
 
 export function isTauriRuntime(): boolean {
@@ -102,13 +115,15 @@ export function downloadedRecordToCatalogTrack(
 
 export async function listDownloadedTracks(): Promise<DownloadedTrackRecord[]> {
   if (!isTauriRuntime()) {
-    return Object.values(readDownloadIndex());
+    return Object.values(readDownloadIndex()).filter((r) => r.sizeBytes >= 1024);
   }
 
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const list = await invoke<DownloadedTrackRecord[]>('list_downloaded_tracks');
-    const records = Array.isArray(list) ? list : [];
+    const records = Array.isArray(list)
+      ? list.filter((item) => item.validated !== false && item.sizeBytes >= 1024)
+      : [];
 
     const index: Record<string, DownloadedTrackRecord> = {};
     for (const item of records) {
@@ -117,7 +132,45 @@ export async function listDownloadedTracks(): Promise<DownloadedTrackRecord[]> {
     writeDownloadIndex(index);
     return records;
   } catch {
-    return Object.values(readDownloadIndex());
+    return Object.values(readDownloadIndex()).filter((r) => r.sizeBytes >= 1024);
+  }
+}
+
+export async function readPersistedOfflineLibraryJson(): Promise<string | null> {
+  if (isTauriRuntime()) {
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const diskJson = await invoke<string>('read_offline_library_state');
+      if (typeof diskJson === 'string' && diskJson.trim().length > 0) {
+        try {
+          window.localStorage.setItem(OFFLINE_STATE_STORAGE_KEY, diskJson);
+        } catch {
+          // Ignora falha de storage
+        }
+        return diskJson;
+      }
+    } catch {
+      // Fallback para localStorage
+    }
+  }
+
+  try {
+    return window.localStorage.getItem(OFFLINE_STATE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function writePersistedOfflineLibraryJson(json: string): Promise<void> {
+  try {
+    window.localStorage.setItem(OFFLINE_STATE_STORAGE_KEY, json);
+  } catch {
+    // Ignora falha de storage
+  }
+
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('write_offline_library_state', { json });
   }
 }
 
@@ -132,7 +185,7 @@ async function readBytesAsBlobUrl(
     const bytes = await invoke<number[]>('read_downloaded_track_bytes', {
       path: localPath,
     });
-    if (!Array.isArray(bytes) || bytes.length === 0) return null;
+    if (!Array.isArray(bytes) || bytes.length < 1024) return null;
 
     const mimeType = inferMimeTypeFromFileName(fileNameHint || localPath);
     const blob = new Blob([new Uint8Array(bytes)], { type: mimeType });
@@ -173,7 +226,7 @@ export async function getDownloadedAudioObjectUrl(
       );
   }
 
-  if (!record?.localPath) return null;
+  if (!record?.localPath || record.sizeBytes < 1024) return null;
   return readBytesAsBlobUrl(record.localPath, record.fileName || record.localPath);
 }
 
@@ -222,7 +275,7 @@ export async function getCachedAudioObjectUrl(
     }
 
     const blob = await match.blob();
-    if (!blob || blob.size === 0) {
+    if (!blob || blob.size < 1024) {
       await cache.delete(cacheKeyUrl).catch(() => {});
       delete meta[key];
       writeCacheMeta(meta);
@@ -247,11 +300,7 @@ export async function getPlaybackAudioObjectUrl(
 ): Promise<{ url: string; fromLocalDisk: boolean } | null> {
   if (track.isLocal) {
     const raw = (track.streamUrl || '').trim();
-    if (
-      raw.startsWith('blob:') ||
-      raw.startsWith('http://') ||
-      raw.startsWith('https://')
-    ) {
+    if (raw.startsWith('blob:')) {
       return { url: raw, fromLocalDisk: true };
     }
     const localBlobUrl = await getDownloadedAudioObjectUrl(track);
@@ -337,9 +386,22 @@ export function sanitizeDownloadFilename(title: string, artist: string): string 
   return `${base || 'faixa-listen'}.mp3`;
 }
 
+export async function cancelActiveTrackDownload(downloadId: string): Promise<boolean> {
+  if (!isTauriRuntime() || !downloadId) return false;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<boolean>('cancel_track_download', { downloadId });
+  } catch {
+    return false;
+  }
+}
+
 export async function downloadTrackToDevice(
   track: CatalogTrack,
-  signal?: AbortSignal,
+  options?: {
+    downloadId?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<{
   mode: 'tauri' | 'browser';
   fileName: string;
@@ -347,6 +409,9 @@ export async function downloadTrackToDevice(
 }> {
   const fileName = sanitizeDownloadFilename(track.title, track.artist);
   const downloadUrl = resolveTrackDownloadUrl(track);
+  const downloadId =
+    options?.downloadId ||
+    `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   if (!downloadUrl) {
     throw new Error('URL de download indisponível para esta faixa.');
@@ -356,6 +421,7 @@ export async function downloadTrackToDevice(
     const { invoke } = await import('@tauri-apps/api/core');
     const record = await invoke<DownloadedTrackRecord>('download_track_audio', {
       track: {
+        downloadId,
         provider: track.provider,
         externalId: track.externalId,
         title: track.title,
@@ -367,6 +433,10 @@ export async function downloadTrackToDevice(
         fileName,
       },
     });
+
+    if (!record || record.validated === false || record.sizeBytes < 1024) {
+      throw new Error('Arquivo de áudio inválido ou incompleto.');
+    }
 
     const index = readDownloadIndex();
     index[record.key] = record;
@@ -380,7 +450,7 @@ export async function downloadTrackToDevice(
 
   try {
     const fetchUrl = cachedUrl || downloadUrl;
-    const res = await fetch(fetchUrl, { signal });
+    const res = await fetch(fetchUrl, { signal: options?.signal });
     if (!res.ok) {
       throw new Error('Não foi possível baixar o arquivo de áudio.');
     }
@@ -391,8 +461,8 @@ export async function downloadTrackToDevice(
     }
   }
 
-  if (!audioBlob || audioBlob.size === 0) {
-    throw new Error('O fluxo de áudio retornado está vazio.');
+  if (!audioBlob || audioBlob.size < 1024) {
+    throw new Error('O fluxo de áudio retornado está vazio ou incompleto.');
   }
 
   const blobUrl = URL.createObjectURL(audioBlob);

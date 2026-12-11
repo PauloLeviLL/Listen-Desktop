@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ListPlus, Play, X } from 'lucide-react';
+import { Check, Download, ListPlus, Play, X } from 'lucide-react';
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
@@ -65,11 +65,14 @@ import {
 import {
   cacheAudioFromStream,
   downloadedRecordToCatalogTrack,
-  downloadTrackToDevice,
   getPlaybackAudioObjectUrl,
-  listDownloadedTracks,
-  type DownloadedTrackRecord,
 } from './services/mediaStorage';
+import {
+  computeCollectionSummary,
+  getAlbumCollectionId,
+  offlineDownloadManager,
+  type OfflineLibrarySnapshot,
+} from './services/offlineDownloads';
 import { setSavedPlaylistCover } from './services/playlistCoverStorage';
 
 const EMPTY_OVERVIEW: CatalogSearchOverview = {
@@ -119,9 +122,11 @@ export function App() {
   const [searchArtistsLoading, setSearchArtistsLoading] = useState(false);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
-  const [localTracks, setLocalTracks] = useState<CatalogTrack[]>([]);
-  const [downloadedRecords, setDownloadedRecords] = useState<DownloadedTrackRecord[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineLibrarySnapshot>(() =>
+    offlineDownloadManager.getSnapshot(),
+  );
 
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [activePlaylist, setActivePlaylist] = useState<PlaylistDetail | null>(null);
@@ -157,20 +162,32 @@ export function App() {
       : lyricsState.lines;
 
   const combinedLocalTracks = useMemo(() => {
-    const downloadedAsTracks = downloadedRecords.map(downloadedRecordToCatalogTrack);
-    const seen = new Set<string>();
     const merged: CatalogTrack[] = [];
+    const seen = new Set<string>();
 
-    for (const item of [...downloadedAsTracks, ...localTracks]) {
-      const k = getTrackKey(item);
+    for (const imp of offlineSnapshot.importedTracks) {
+      const k = getTrackKey(imp);
       if (!seen.has(k)) {
         seen.add(k);
-        merged.push(item);
+        merged.push(imp);
+      }
+    }
+
+    for (const key of offlineSnapshot.standaloneTrackKeys) {
+      if (seen.has(key)) continue;
+      const entry = offlineSnapshot.trackEntries[key];
+      const rec = offlineSnapshot.downloadedRecords[key];
+      if (rec && rec.sizeBytes >= 1024 && (!entry || entry.status === 'completed')) {
+        seen.add(key);
+        merged.push(downloadedRecordToCatalogTrack(rec));
+      } else if (entry) {
+        seen.add(key);
+        merged.push({ ...entry.track, isLocal: false });
       }
     }
 
     return merged;
-  }, [downloadedRecords, localTracks]);
+  }, [offlineSnapshot]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -190,11 +207,14 @@ export function App() {
   }, [releaseActiveBlobUrl]);
 
   useEffect(() => {
-    void listDownloadedTracks()
-      .then((records) => {
-        setDownloadedRecords(records);
-      })
-      .catch(() => {});
+    const unsub = offlineDownloadManager.subscribe(() => {
+      setOfflineSnapshot(offlineDownloadManager.getSnapshot());
+    });
+    void offlineDownloadManager.initialize();
+    return () => {
+      unsub();
+      offlineDownloadManager.dispose();
+    };
   }, []);
 
   useEffect(() => {
@@ -562,20 +582,26 @@ export function App() {
 
       try {
         let playbackUrl = track.streamUrl || '';
-        let hasLocalOrCached = Boolean(track.isLocal);
+        let hasLocalOrCached = false;
 
         if (track.isLocal) {
-          const localPlayback = await getPlaybackAudioObjectUrl(track);
-          if (reqId !== playbackRequestIdRef.current) {
-            if (localPlayback?.url.startsWith('blob:')) {
-              URL.revokeObjectURL(localPlayback.url);
+          if (track.provider === 'local' && track.streamUrl.startsWith('blob:')) {
+            playbackUrl = track.streamUrl;
+            hasLocalOrCached = true;
+          } else {
+            const localPlayback = await getPlaybackAudioObjectUrl(track);
+            if (reqId !== playbackRequestIdRef.current) {
+              if (localPlayback?.url.startsWith('blob:')) {
+                URL.revokeObjectURL(localPlayback.url);
+              }
+              return;
             }
-            return;
+            if (!localPlayback?.url) {
+              throw new Error('Arquivo offline indisponível ou incompleto.');
+            }
+            playbackUrl = localPlayback.url;
+            hasLocalOrCached = true;
           }
-          if (!localPlayback?.url) {
-            throw new Error('Não foi possível carregar o arquivo de áudio local.');
-          }
-          playbackUrl = localPlayback.url;
         } else {
           const localPlayback = await getPlaybackAudioObjectUrl(track);
           if (reqId !== playbackRequestIdRef.current) {
@@ -629,25 +655,45 @@ export function App() {
   );
 
   const handleDownloadTrack = useCallback(
-    async (track: CatalogTrack) => {
+    (track: CatalogTrack) => {
       if (track.isLocal) return;
-      notify(`Baixando "${track.title}"...`);
-      try {
-        const result = await downloadTrackToDevice(track);
-        if (result.record) {
-          setDownloadedRecords((prev) => {
-            const filtered = prev.filter((item) => item.key !== result.record!.key);
-            return [result.record!, ...filtered];
-          });
-        }
-        notify(
-          result.mode === 'tauri'
-            ? `Baixado para Locais: ${result.fileName}`
-            : `Download iniciado: ${result.fileName}`,
-        );
-      } catch (err) {
-        notify(err instanceof Error ? err.message : 'Não foi possível baixar a faixa');
+      offlineDownloadManager.enqueueStandaloneTrack(track, true);
+      setSidebarFilter('Locais');
+      setLibraryOpen(true);
+    },
+    [],
+  );
+
+  const handleDownloadAlbum = useCallback(
+    (album: RecommendedAlbum) => {
+      const validTracks = Array.isArray(album.tracks)
+        ? album.tracks.filter((t) => !t.isLocal)
+        : [];
+      if (validTracks.length === 0) {
+        notify('Este álbum não possui faixas para baixar.');
+        return;
       }
+      offlineDownloadManager.enqueueAlbum(album, false);
+      setSidebarFilter('Locais');
+      setLibraryOpen(true);
+      notify(`Álbum "${album.title}" adicionado aos downloads`);
+    },
+    [notify],
+  );
+
+  const handleDownloadPlaylist = useCallback(
+    (playlist: PlaylistDetail) => {
+      const validTracks = Array.isArray(playlist.tracks)
+        ? playlist.tracks.filter((t) => !t.isLocal)
+        : [];
+      if (validTracks.length === 0) {
+        notify('Esta playlist não possui faixas para baixar.');
+        return;
+      }
+      offlineDownloadManager.enqueuePlaylist(playlist, false);
+      setSidebarFilter('Locais');
+      setLibraryOpen(true);
+      notify(`Playlist "${playlist.name}" adicionada aos downloads`);
     },
     [notify],
   );
@@ -1163,9 +1209,7 @@ export function App() {
         return;
       }
       if (filter === 'Locais') {
-        void listDownloadedTracks()
-          .then((records) => setDownloadedRecords(records))
-          .catch(() => {});
+        void offlineDownloadManager.initialize();
       }
       setSidebarFilter(filter);
     },
@@ -1357,21 +1401,9 @@ export function App() {
 
   const handleImportLocalFiles = useCallback(
     (files: FileList) => {
-      const imported: CatalogTrack[] = Array.from(files).map((file, index) => ({
-        provider: 'local',
-        externalId: `${file.name}-${file.size}-${Date.now()}-${index}`,
-        title: file.name.replace(/\.[^/.]+$/, ''),
-        artist: 'Arquivo Local',
-        album: 'Biblioteca Local',
-        durationSeconds: 0,
-        artworkUrl: null,
-        streamUrl: URL.createObjectURL(file),
-        isLocal: true,
-      }));
-
+      const imported = offlineDownloadManager.addImportedFiles(files);
       if (imported.length === 0) return;
 
-      setLocalTracks((prev) => [...imported, ...prev]);
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
       setActiveAlbum(null);
@@ -1379,6 +1411,7 @@ export function App() {
       setActivePlaylist(null);
       setCreatingPlaylistPage(false);
       setSidebarFilter('Locais');
+      setLibraryOpen(true);
       void playTrackItem(imported[0], imported);
     },
     [playTrackItem],
@@ -1398,6 +1431,40 @@ export function App() {
   };
 
   const isCurrentLiked = currentTrack ? likedIds.has(currentTrack.externalId) : false;
+
+  const activeAlbumCollectionId = activeAlbum
+    ? getAlbumCollectionId(activeAlbum)
+    : null;
+  const activeAlbumCollection = activeAlbumCollectionId
+    ? offlineSnapshot.collections[activeAlbumCollectionId]
+    : undefined;
+
+  const activeAlbumSummary = useMemo(() => {
+    if (!activeAlbum || activeAlbum.tracks.length === 0) return null;
+    const trackKeys = activeAlbum.tracks.map((t) => getTrackKey(t));
+    const base = activeAlbumCollection ?? {
+      id: getAlbumCollectionId(activeAlbum),
+      kind: 'album' as const,
+      title: activeAlbum.title,
+      subtitle: activeAlbum.artist,
+      artworkUrl: activeAlbum.artworkUrl,
+      trackKeys,
+      tracksByKey: Object.fromEntries(
+        activeAlbum.tracks.map((t) => [getTrackKey(t), t]),
+      ),
+      updatedAt: 0,
+    };
+    return computeCollectionSummary(
+      base,
+      offlineSnapshot.trackEntries,
+      offlineSnapshot.downloadedRecords,
+    );
+  }, [
+    activeAlbum,
+    activeAlbumCollection,
+    offlineSnapshot.trackEntries,
+    offlineSnapshot.downloadedRecords,
+  ]);
 
   return (
     <div className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white">
@@ -1500,13 +1567,34 @@ export function App() {
                       {' · '}
                       {activeAlbum.tracks.length}{' '}
                       {activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}
+                      {activeAlbumCollection && activeAlbumSummary
+                        ? ` · ${activeAlbumSummary.label}`
+                        : ''}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {activeAlbum.tracks.length > 0 && (
                     <>
+                      <FlowButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        withArrow={false}
+                        onClick={() => handleDownloadAlbum(activeAlbum)}
+                      >
+                        {activeAlbumSummary?.status === 'completed' ? (
+                          <Check className="size-4 text-emerald-300" />
+                        ) : (
+                          <Download className="size-4" />
+                        )}
+                        <span>
+                          {activeAlbumSummary?.status === 'completed'
+                            ? 'Baixado offline'
+                            : 'Baixar álbum'}
+                        </span>
+                      </FlowButton>
                       <FlowButton
                         type="button"
                         variant="secondary"
@@ -1646,6 +1734,9 @@ export function App() {
               draftMode={creatingPlaylistPage}
               trendingTracks={trendingTracks}
               likedTracks={likedTracks}
+              downloadEntries={offlineSnapshot.trackEntries}
+              offlineCollections={offlineSnapshot.collections}
+              downloadedRecords={offlineSnapshot.downloadedRecords}
               currentTrackKey={currentKey}
               isPlaying={isPlaying}
               onBack={() => {
@@ -1655,6 +1746,11 @@ export function App() {
               onCreatePlaylist={handleCreatePlaylistFromStudio}
               onUpdatePlaylistName={handleUpdatePlaylistStudio}
               onDeletePlaylist={handleDeletePlaylistById}
+              onDownloadPlaylist={handleDownloadPlaylist}
+              onRetryPlaylistFailed={(collectionId) =>
+                offlineDownloadManager.retryFailedInCollection(collectionId)
+              }
+              onDownloadTrack={handleDownloadTrack}
               onAddTrack={(playlistId, track) =>
                 handleAddTrackToPlaylist(playlistId, track)
               }
@@ -1687,6 +1783,8 @@ export function App() {
                   historyTracks={historyTracks}
                   queueTracks={queue}
                   playlists={playlists}
+                  downloadEntries={offlineSnapshot.trackEntries}
+                  downloadedRecords={offlineSnapshot.downloadedRecords}
                   currentTrackKey={currentKey}
                   isPlaying={isPlaying}
                   isLoading={isLoading}
@@ -1694,7 +1792,8 @@ export function App() {
                   likedIds={likedIds}
                   onSelectSection={setSection}
                   onPlayTrack={(track, list) => void playTrackItem(track, list)}
-                  onDownloadTrack={(track) => void handleDownloadTrack(track)}
+                  onDownloadTrack={handleDownloadTrack}
+                  onDownloadAlbum={handleDownloadAlbum}
                   onOpenAlbum={(album) => handleOpenAlbum(album, false)}
                   onPlayAlbum={(album) => handleOpenAlbum(album, true)}
                   onQueueTrack={handleQueueTrack}
@@ -1718,6 +1817,9 @@ export function App() {
             likedTracks={likedTracks}
             trendingTracks={trendingTracks}
             localTracks={combinedLocalTracks}
+            downloadEntries={offlineSnapshot.trackEntries}
+            offlineCollections={offlineSnapshot.collections}
+            downloadedRecords={offlineSnapshot.downloadedRecords}
             playlists={playlists}
             selectedPlaylistId={activePlaylist?.id ?? null}
             activeFilter={sidebarFilter}
@@ -1740,6 +1842,16 @@ export function App() {
             onFocusSearch={() => searchInputRef.current?.focus()}
             onImportLocalFiles={handleImportLocalFiles}
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onRetryTrackDownload={(track) =>
+              offlineDownloadManager.enqueueStandaloneTrack(track, true)
+            }
+            onCancelTrackDownload={(key) =>
+              void offlineDownloadManager.cancelTrackDownload(key)
+            }
+            onRetryCollectionFailed={(collectionId) =>
+              offlineDownloadManager.retryFailedInCollection(collectionId)
+            }
+            onNotify={notify}
           />
         </div>
 

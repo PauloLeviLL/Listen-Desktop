@@ -1,11 +1,14 @@
 import { memo, useMemo, useState } from 'react';
 import {
+  Check,
   Clock,
   Download,
   Heart,
   ListPlus,
+  Loader2,
   Play,
   Plus,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
@@ -19,6 +22,8 @@ import {
   type RecommendationShelf,
   type RecommendedAlbum,
 } from '../services/listenApi.ts';
+import type { TrackDownloadEntry } from '../services/offlineDownloads.ts';
+import type { DownloadedTrackRecord } from '../services/mediaStorage.ts';
 import { FlowButton } from './ui/flow-button.tsx';
 import { IconButton } from './ui/icon-button.tsx';
 import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
@@ -39,6 +44,8 @@ export interface CatalogFeedProps {
   historyTracks: CatalogTrack[];
   queueTracks: CatalogTrack[];
   playlists: PlaylistSummary[];
+  downloadEntries?: Readonly<Record<string, TrackDownloadEntry>>;
+  downloadedRecords?: Readonly<Record<string, DownloadedTrackRecord>>;
   currentTrackKey: string | null;
   isPlaying: boolean;
   isLoading: boolean;
@@ -47,6 +54,7 @@ export interface CatalogFeedProps {
   onSelectSection: (section: SectionTab) => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
   onDownloadTrack: (track: CatalogTrack) => void;
+  onDownloadAlbum?: (album: RecommendedAlbum) => void;
   onOpenAlbum: (album: RecommendedAlbum) => void;
   onPlayAlbum: (album: RecommendedAlbum) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
@@ -181,6 +189,8 @@ export const CatalogFeed = memo(function CatalogFeed({
   historyTracks,
   queueTracks,
   playlists,
+  downloadEntries = {},
+  downloadedRecords = {},
   currentTrackKey,
   isPlaying,
   isLoading,
@@ -189,6 +199,7 @@ export const CatalogFeed = memo(function CatalogFeed({
   onSelectSection,
   onPlayTrack,
   onDownloadTrack,
+  onDownloadAlbum,
   onOpenAlbum,
   onPlayAlbum,
   onQueueTrack,
@@ -298,18 +309,33 @@ export const CatalogFeed = memo(function CatalogFeed({
                 className="size-full rounded-none transition-transform duration-300 group-hover:scale-[1.03]"
               />
             </button>
-            <IconButton
-              label={`Tocar ${album.title}`}
-              variant="solid"
-              size="lg"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlayAlbum(album);
-              }}
-              className="absolute right-4 bottom-4 size-12 opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
-            >
-              <Play className="ml-0.5 size-4.5 fill-black text-black" />
-            </IconButton>
+
+            <div className="absolute right-4 bottom-4 flex items-center gap-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+              {onDownloadAlbum && album.tracks.length > 0 && (
+                <IconButton
+                  label={`Baixar álbum ${album.title}`}
+                  size="md"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDownloadAlbum(album);
+                  }}
+                >
+                  <Download className="size-4" />
+                </IconButton>
+              )}
+              <IconButton
+                label={`Tocar ${album.title}`}
+                variant="solid"
+                size="lg"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlayAlbum(album);
+                }}
+                className="size-12 shadow-lg"
+              >
+                <Play className="ml-0.5 size-4.5 fill-black text-black" />
+              </IconButton>
+            </div>
           </div>
 
           <div className="min-w-0 space-y-0.5">
@@ -383,6 +409,63 @@ export const CatalogFeed = memo(function CatalogFeed({
         </div>
         {renderAlbumCards(albums.slice(0, maxItems))}
       </section>
+    );
+  };
+
+  const renderDownloadButton = (track: CatalogTrack) => {
+    if (track.isLocal) return null;
+    const key = getTrackKey(track);
+    const entry = downloadEntries[key];
+    const isCompleted =
+      Boolean(downloadedRecords[key] && downloadedRecords[key].sizeBytes >= 1024) ||
+      entry?.status === 'completed';
+
+    if (isCompleted) {
+      return (
+        <span
+          title="Baixada (disponível offline)"
+          className="inline-flex size-8 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/12 text-emerald-300"
+        >
+          <Check className="size-4" />
+        </span>
+      );
+    }
+
+    if (entry?.status === 'downloading' || entry?.status === 'queued') {
+      return (
+        <span
+          title={
+            typeof entry.percent === 'number'
+              ? `Baixando... ${Math.round(entry.percent)}%`
+              : 'Baixando...'
+          }
+          className="inline-flex size-8 items-center justify-center rounded-full border border-white/15 bg-white/8 text-zinc-200"
+        >
+          <Loader2 className="size-4 animate-spin" />
+        </span>
+      );
+    }
+
+    if (entry?.status === 'error' || entry?.status === 'cancelled') {
+      return (
+        <IconButton
+          label={entry.status === 'error' ? 'Falhou · Tentar novamente' : 'Cancelado · Baixar novamente'}
+          size="sm"
+          onClick={() => onDownloadTrack(track)}
+        >
+          <RotateCcw className="size-4 text-amber-300" />
+        </IconButton>
+      );
+    }
+
+    return (
+      <IconButton
+        label="Baixar faixa"
+        size="sm"
+        onClick={() => onDownloadTrack(track)}
+      >
+        <Download className="size-4" />
+      </IconButton>
     );
   };
 
@@ -463,15 +546,7 @@ export const CatalogFeed = memo(function CatalogFeed({
           <ListPlus className="size-4" />
         </IconButton>
 
-        {!track.isLocal && (
-          <IconButton
-            label="Baixar faixa"
-            size="sm"
-            onClick={() => onDownloadTrack(track)}
-          >
-            <Download className="size-4" />
-          </IconButton>
-        )}
+        {renderDownloadButton(track)}
 
         {!track.isLocal && (
           <IconButton

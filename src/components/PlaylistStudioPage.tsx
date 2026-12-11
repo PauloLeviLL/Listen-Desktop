@@ -11,12 +11,15 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Download,
   Edit3,
   ImagePlus,
   ListMusic,
   ListPlus,
+  Loader2,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Shuffle,
   Trash2,
@@ -31,6 +34,13 @@ import {
   type CatalogTrack,
   type PlaylistDetail,
 } from '../services/listenApi';
+import {
+  computeCollectionSummary,
+  getPlaylistCollectionId,
+  type OfflineCollectionEntry,
+  type TrackDownloadEntry,
+} from '../services/offlineDownloads';
+import type { DownloadedTrackRecord } from '../services/mediaStorage';
 import {
   getSavedPlaylistCover,
   setSavedPlaylistCover,
@@ -75,6 +85,9 @@ interface PlaylistStudioPageProps {
   draftMode?: boolean;
   trendingTracks: readonly CatalogTrack[];
   likedTracks: readonly CatalogTrack[];
+  downloadEntries?: Readonly<Record<string, TrackDownloadEntry>>;
+  offlineCollections?: Readonly<Record<string, OfflineCollectionEntry>>;
+  downloadedRecords?: Readonly<Record<string, DownloadedTrackRecord>>;
   currentTrackKey: string | null;
   isPlaying: boolean;
   onBack: () => void;
@@ -85,6 +98,9 @@ interface PlaylistStudioPageProps {
     coverUrl: string | null,
   ) => Promise<void>;
   onDeletePlaylist: (playlistId: string) => Promise<void>;
+  onDownloadPlaylist?: (playlist: PlaylistDetail) => void;
+  onRetryPlaylistFailed?: (collectionId: string) => void;
+  onDownloadTrack?: (track: CatalogTrack) => void;
   onAddTrack: (playlistId: string, track: CatalogTrack) => Promise<void>;
   onRemoveTrack: (track: CatalogTrack) => Promise<void>;
   onMoveTrack: (index: number, direction: -1 | 1) => Promise<void>;
@@ -99,12 +115,18 @@ export function PlaylistStudioPage({
   draftMode = false,
   trendingTracks,
   likedTracks,
+  downloadEntries = {},
+  offlineCollections = {},
+  downloadedRecords = {},
   currentTrackKey,
   isPlaying,
   onBack,
   onCreatePlaylist,
   onUpdatePlaylistName,
   onDeletePlaylist,
+  onDownloadPlaylist,
+  onRetryPlaylistFailed,
+  onDownloadTrack,
   onAddTrack,
   onRemoveTrack,
   onMoveTrack,
@@ -279,13 +301,18 @@ export function PlaylistStudioPage({
     }
   };
 
+  const playlistTracks = useMemo<readonly CatalogTrack[]>(
+    () => playlist?.tracks ?? [],
+    [playlist?.tracks],
+  );
+
   const existingTrackKeys = useMemo<Set<string>>(() => {
     const keys = new Set<string>();
-    for (const track of playlist?.tracks ?? []) {
+    for (const track of playlistTracks) {
       keys.add(getTrackKey(track));
     }
     return keys;
-  }, [playlist?.tracks]);
+  }, [playlistTracks]);
 
   const candidateTracks = useMemo<CatalogTrack[]>(() => {
     if (pickerQuery.trim().length >= 2) {
@@ -331,12 +358,42 @@ export function PlaylistStudioPage({
     }
   };
 
-  const playlistTracks: readonly CatalogTrack[] = playlist?.tracks ?? [];
   const totalSeconds = playlistTracks.reduce(
     (acc: number, item: CatalogTrack) =>
       acc + (item.durationSeconds > 0 ? item.durationSeconds : 0),
     0,
   );
+
+  const collectionId = playlist ? getPlaylistCollectionId(playlist.id) : null;
+  const savedCollection = collectionId ? offlineCollections[collectionId] : undefined;
+
+  const liveCollectionSummary = useMemo(() => {
+    if (!playlist || playlistTracks.length === 0) return null;
+    const baseCol: OfflineCollectionEntry = savedCollection ?? {
+      id: getPlaylistCollectionId(playlist.id),
+      kind: 'playlist',
+      title: playlist.name,
+      subtitle: `${playlistTracks.length} faixas`,
+      artworkUrl: coverUrl,
+      trackKeys: playlistTracks.map((t) => getTrackKey(t)),
+      tracksByKey: Object.fromEntries(
+        playlistTracks.map((t) => [getTrackKey(t), t]),
+      ),
+      updatedAt: 0,
+    };
+    return computeCollectionSummary(
+      baseCol,
+      downloadEntries as Record<string, TrackDownloadEntry>,
+      downloadedRecords as Record<string, DownloadedTrackRecord>,
+    );
+  }, [
+    playlist,
+    playlistTracks,
+    savedCollection,
+    coverUrl,
+    downloadEntries,
+    downloadedRecords,
+  ]);
 
   const handleShufflePlaylist = () => {
     if (playlistTracks.length === 0) return;
@@ -488,11 +545,21 @@ export function PlaylistStudioPage({
                   <h1 className="truncate text-3xl font-bold tracking-tight text-white sm:text-4xl">
                     {playlist?.name || nameInput || 'Playlist sem nome'}
                   </h1>
-                  <p className="text-xs text-pale-slate">
-                    {playlistTracks.length}{' '}
-                    {playlistTracks.length === 1 ? 'faixa' : 'faixas'}
-                    {totalSeconds > 0 ? ` · ${formatTime(totalSeconds)}` : ''}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-pale-slate">
+                    <span>
+                      {playlistTracks.length}{' '}
+                      {playlistTracks.length === 1 ? 'faixa' : 'faixas'}
+                      {totalSeconds > 0 ? ` · ${formatTime(totalSeconds)}` : ''}
+                    </span>
+                    {savedCollection && liveCollectionSummary && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-surface px-2.5 py-0.5 text-2xs font-medium text-zinc-200">
+                        {liveCollectionSummary.status === 'completed' && (
+                          <Check className="size-3 text-emerald-300" />
+                        )}
+                        <span>{liveCollectionSummary.label}</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -529,6 +596,45 @@ export function PlaylistStudioPage({
                     <Shuffle className="size-3.5" />
                     <span>Aleatório</span>
                   </FlowButton>
+
+                  {onDownloadPlaylist && (
+                    <FlowButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      withArrow={false}
+                      onClick={() => onDownloadPlaylist(playlist)}
+                    >
+                      {liveCollectionSummary?.status === 'completed' ? (
+                        <Check className="size-3.5 text-emerald-300" />
+                      ) : liveCollectionSummary?.status === 'downloading' ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                      <span>
+                        {liveCollectionSummary?.status === 'completed'
+                          ? 'Baixada offline'
+                          : 'Baixar playlist'}
+                      </span>
+                    </FlowButton>
+                  )}
+
+                  {liveCollectionSummary &&
+                    liveCollectionSummary.failedCount > 0 &&
+                    onRetryPlaylistFailed &&
+                    collectionId && (
+                      <FlowButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        withArrow={false}
+                        onClick={() => onRetryPlaylistFailed(collectionId)}
+                      >
+                        <RotateCcw className="size-3.5" />
+                        <span>Repetir falhas ({liveCollectionSummary.failedCount})</span>
+                      </FlowButton>
+                    )}
                 </>
               )}
 
@@ -720,6 +826,10 @@ export function PlaylistStudioPage({
               {playlistTracks.map((track: CatalogTrack, idx: number) => {
                 const key = getTrackKey(track);
                 const isCurrent = currentTrackKey === key;
+                const entry = downloadEntries[key];
+                const isDownloaded =
+                  Boolean(downloadedRecords[key] && downloadedRecords[key].sizeBytes >= 1024) ||
+                  entry?.status === 'completed';
 
                 return (
                   <div
@@ -762,6 +872,32 @@ export function PlaylistStudioPage({
                     <span className="hidden text-xs tabular-nums text-zinc-400 sm:inline">
                       {formatTime(track.durationSeconds)}
                     </span>
+
+                    {!track.isLocal && onDownloadTrack && (
+                      isDownloaded ? (
+                        <span
+                          title="Baixada offline"
+                          className="inline-flex size-8 items-center justify-center rounded-full border border-emerald-500/30 bg-emerald-500/12 text-emerald-300"
+                        >
+                          <Check className="size-4" />
+                        </span>
+                      ) : entry?.status === 'downloading' || entry?.status === 'queued' ? (
+                        <span
+                          title="Baixando..."
+                          className="inline-flex size-8 items-center justify-center rounded-full border border-white/15 bg-white/8 text-zinc-200"
+                        >
+                          <Loader2 className="size-4 animate-spin" />
+                        </span>
+                      ) : (
+                        <IconButton
+                          label="Baixar faixa"
+                          size="sm"
+                          onClick={() => onDownloadTrack(track)}
+                        >
+                          <Download className="size-4" />
+                        </IconButton>
+                      )
+                    )}
 
                     <IconButton
                       label="Adicionar à fila"
