@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Heart, ListPlus, Play, Radio, Shuffle, X } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
   formatTime,
   getTrackKey,
+  prefetchArtistProfile,
   type ArtistProfile,
   type CatalogTrack,
   type RecommendedAlbum,
@@ -14,6 +15,8 @@ import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
 
 const MIN_BANNER_WIDTH = 500;
 const MIN_BANNER_ASPECT_RATIO = 1.0;
+
+const blockedBannerUrlsCache = new Set<string>();
 
 export interface ArtistPageProps {
   profile: ArtistProfile;
@@ -32,22 +35,30 @@ export interface ArtistPageProps {
   onToggleLike: (track: CatalogTrack) => void;
 }
 
-function useResponsiveAlbumPageSize(): number {
-  const getSize = () => {
-    if (typeof window === 'undefined') return 8;
-    if (window.innerWidth < 640) return 4;
-    if (window.innerWidth < 1024) return 6;
-    return 8;
-  };
+function getViewportPageSize(): number {
+  if (typeof window === 'undefined') return 8;
+  if (window.innerWidth < 640) return 4;
+  if (window.innerWidth < 1024) return 6;
+  return 8;
+}
 
-  const [pageSize, setPageSize] = useState<number>(getSize);
+function useResponsiveAlbumPageSize(): number {
+  const [pageSize, setPageSize] = useState<number>(getViewportPageSize);
 
   useEffect(() => {
-    const onResize = () => {
-      setPageSize(getSize());
+    const smQuery = window.matchMedia('(max-width: 639px)');
+    const mdQuery = window.matchMedia('(min-width: 640px) and (max-width: 1023px)');
+
+    const update = () => {
+      setPageSize(getViewportPageSize());
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+
+    smQuery.addEventListener('change', update);
+    mdQuery.addEventListener('change', update);
+    return () => {
+      smQuery.removeEventListener('change', update);
+      mdQuery.removeEventListener('change', update);
+    };
   }, []);
 
   return pageSize;
@@ -96,7 +107,7 @@ function ArtistSkeletonSections() {
   );
 }
 
-export function ArtistPage({
+export const ArtistPage = memo(function ArtistPage({
   profile,
   isLoading = false,
   currentTrackKey,
@@ -112,7 +123,7 @@ export function ArtistPage({
   onQueueTrack,
   onToggleLike,
 }: ArtistPageProps) {
-  const [blockedUrls, setBlockedUrls] = useState<Set<string>>(() => new Set());
+  const [blockedUrls, setBlockedUrls] = useState<Set<string>>(() => new Set(blockedBannerUrlsCache));
   const [lastArtistName, setLastArtistName] = useState<string>(profile.name);
   const [discographyPage, setDiscographyPage] = useState(0);
   const albumsPerPage = useResponsiveAlbumPageSize();
@@ -165,14 +176,18 @@ export function ArtistPage({
     return uniqueAlbums.slice(start, start + albumsPerPage);
   }, [uniqueAlbums, activeDiscographyPage, albumsPerPage]);
 
-  const allArtistTracks = [
-    ...profile.topTracks,
-    ...profile.singles,
-    ...uniqueAlbums.flatMap((a) => a.tracks),
-  ];
+  const allArtistTracks = useMemo(
+    () => [
+      ...profile.topTracks,
+      ...profile.singles,
+      ...uniqueAlbums.flatMap((a) => a.tracks),
+    ],
+    [profile.topTracks, profile.singles, uniqueAlbums],
+  );
 
   const markUrlBlocked = (url: string) => {
     if (!url) return;
+    blockedBannerUrlsCache.add(url);
     setBlockedUrls((prev) => {
       if (prev.has(url)) return prev;
       const next = new Set(prev);
@@ -197,6 +212,7 @@ export function ArtistPage({
             src={candidateBannerUrl}
             alt={profile.name}
             loading="eager"
+            decoding="async"
             referrerPolicy="no-referrer"
             onLoad={(e) => {
               const { naturalWidth, naturalHeight } = e.currentTarget;
@@ -231,6 +247,7 @@ export function ArtistPage({
             key={fallbackImageUrl}
             src={fallbackImageUrl}
             alt={profile.name}
+            decoding="async"
             referrerPolicy="no-referrer"
             style={{ objectPosition: bannerPosition }}
             onError={() => {
@@ -508,6 +525,7 @@ export function ArtistPage({
                   <button
                     key={artist.id}
                     type="button"
+                    onMouseEnter={() => prefetchArtistProfile(artist.name)}
                     onClick={() => onSelectArtist(artist.name)}
                     className="group flex flex-col items-center space-y-2.5 text-center"
                   >
@@ -533,4 +551,4 @@ export function ArtistPage({
       )}
     </main>
   );
-}
+});

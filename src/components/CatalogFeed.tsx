@@ -11,6 +11,7 @@ import { AlbumArt } from '../covers.tsx';
 import {
   formatTime,
   getTrackKey,
+  prefetchArtistProfile,
   type CatalogSearchOverview,
   type CatalogTrack,
   type PlaylistSummary,
@@ -319,6 +320,7 @@ export const CatalogFeed = memo(function CatalogFeed({
             <p className="truncate text-xs text-zinc-400">
               Álbum ·{' '}
               <span
+                onMouseEnter={() => prefetchArtistProfile(album.artist)}
                 onClick={() => onSelectArtist(album.artist)}
                 className="cursor-pointer hover:text-white hover:underline"
               >
@@ -423,6 +425,7 @@ export const CatalogFeed = memo(function CatalogFeed({
             </span>
             <span className="block truncate text-xs text-zinc-400">
               <span
+                onMouseEnter={() => prefetchArtistProfile(track.artist)}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectArtist(track.artist);
@@ -615,6 +618,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                       {track.title}
                     </span>
                     <span
+                      onMouseEnter={() => prefetchArtistProfile(track.artist)}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectArtist(track.artist);
@@ -703,6 +707,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                     <button
                       key={artist.id}
                       type="button"
+                      onMouseEnter={() => prefetchArtistProfile(artist.name)}
                       onClick={() => onSelectArtist(artist.name)}
                       className="group flex flex-col items-center space-y-2.5 text-center"
                     >

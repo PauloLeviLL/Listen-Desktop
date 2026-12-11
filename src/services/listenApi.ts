@@ -130,6 +130,82 @@ export const API_BASE_URL = (
 
 let memoryToken: string | null = null;
 
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const responseCache = new Map<string, CacheEntry<unknown>>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+const MAX_CACHE_ENTRIES = 160;
+
+function readCache<T>(key: string): T | undefined {
+  const entry = responseCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    responseCache.delete(key);
+    return undefined;
+  }
+  responseCache.delete(key);
+  responseCache.set(key, entry);
+  return entry.value as T;
+}
+
+function writeCache<T>(key: string, value: T, ttlMs: number): void {
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, {
+    value,
+    expiresAt: Date.now() + ttlMs,
+  });
+}
+
+function invalidateCacheByPrefix(prefix: string): void {
+  for (const key of responseCache.keys()) {
+    if (key.startsWith(prefix)) {
+      responseCache.delete(key);
+    }
+  }
+}
+
+export function clearApiCache(): void {
+  responseCache.clear();
+  inFlightRequests.clear();
+}
+
+async function cachedSingleFlight<T>(
+  key: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>,
+  forceRefresh = false,
+): Promise<T> {
+  if (!forceRefresh) {
+    const cached = readCache<T>(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+
+  const existing = inFlightRequests.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const promise = fetcher()
+    .then((result) => {
+      writeCache(key, result, ttlMs);
+      return result;
+    })
+    .finally(() => {
+      inFlightRequests.delete(key);
+    });
+
+  inFlightRequests.set(key, promise);
+  return promise;
+}
+
 export function getStoredToken(): string | null {
   if (memoryToken) return memoryToken;
   try {
@@ -151,6 +227,7 @@ export function getStoredToken(): string | null {
 
 export function setStoredToken(token: string | null, rememberMe = true): void {
   memoryToken = token;
+  clearApiCache();
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -318,27 +395,43 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
 }
 
 export async function getTrendingTracks(): Promise<CatalogTrack[]> {
-  const res = await fetch(`${API_BASE_URL}/api/catalog/trending`);
-  if (!res.ok) throw new Error('Falha ao carregar faixas em alta');
-  return (await res.json()) as CatalogTrack[];
+  return cachedSingleFlight('catalog:trending', 5 * 60 * 1000, async () => {
+    const res = await fetch(`${API_BASE_URL}/api/catalog/trending`);
+    if (!res.ok) throw new Error('Falha ao carregar faixas em alta');
+    return (await res.json()) as CatalogTrack[];
+  });
 }
 
 export async function searchCatalogTracks(
   query: string,
   signal?: AbortSignal,
 ): Promise<CatalogTrack[]> {
+  const normalized = query.trim().toLowerCase();
+  const cacheKey = `catalog:search:${normalized}`;
+  const cached = readCache<CatalogTrack[]>(cacheKey);
+  if (cached) return cached;
+
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query)}`,
     { signal },
   );
   if (!res.ok) throw new Error('Falha na busca do catálogo');
-  return (await res.json()) as CatalogTrack[];
+  const data = (await res.json()) as CatalogTrack[];
+  if (data.length > 0) {
+    writeCache(cacheKey, data, 3 * 60 * 1000);
+  }
+  return data;
 }
 
 export async function searchCatalogOverview(
   query: string,
   signal?: AbortSignal,
 ): Promise<CatalogSearchOverview> {
+  const normalized = query.trim().toLowerCase();
+  const cacheKey = `catalog:overview:${normalized}`;
+  const cached = readCache<CatalogSearchOverview>(cacheKey);
+  if (cached) return cached;
+
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search/overview?q=${encodeURIComponent(query)}`,
     {
@@ -347,7 +440,11 @@ export async function searchCatalogOverview(
     },
   );
   if (!res.ok) throw new Error('Falha ao buscar artistas, álbuns e músicas');
-  return (await res.json()) as CatalogSearchOverview;
+  const data = (await res.json()) as CatalogSearchOverview;
+  if (data.tracks.length > 0 || data.albums.length > 0) {
+    writeCache(cacheKey, data, 3 * 60 * 1000);
+  }
+  return data;
 }
 
 export async function streamCatalogSearch(
@@ -355,6 +452,17 @@ export async function streamCatalogSearch(
   handlers: CatalogSearchStreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
+  const normalized = query.trim().toLowerCase();
+  const cacheKey = `catalog:stream:${normalized}`;
+  const cached = readCache<CatalogSearchOverview>(cacheKey);
+  if (cached) {
+    handlers.onTracks?.(cached.tracks);
+    handlers.onAlbums?.(cached.albums);
+    handlers.onArtists?.(cached.artists);
+    handlers.onDone?.();
+    return;
+  }
+
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search/stream?q=${encodeURIComponent(query)}`,
     {
@@ -370,6 +478,14 @@ export async function streamCatalogSearch(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+
+  const collected: CatalogSearchOverview = {
+    query: query.trim(),
+    artists: [],
+    albums: [],
+    tracks: [],
+  };
+  let completed = false;
 
   const dispatchBlock = (block: string) => {
     const lines = block.split('\n');
@@ -392,12 +508,16 @@ export async function streamCatalogSearch(
     try {
       const parsed = JSON.parse(rawData) as unknown;
       if (eventName === 'tracks' && Array.isArray(parsed)) {
-        handlers.onTracks?.(parsed as CatalogTrack[]);
+        collected.tracks = parsed as CatalogTrack[];
+        handlers.onTracks?.(collected.tracks);
       } else if (eventName === 'albums' && Array.isArray(parsed)) {
-        handlers.onAlbums?.(parsed as RecommendedAlbum[]);
+        collected.albums = parsed as RecommendedAlbum[];
+        handlers.onAlbums?.(collected.albums);
       } else if (eventName === 'artists' && Array.isArray(parsed)) {
-        handlers.onArtists?.(parsed as ArtistCard[]);
+        collected.artists = parsed as ArtistCard[];
+        handlers.onArtists?.(collected.artists);
       } else if (eventName === 'done') {
+        completed = true;
         handlers.onDone?.();
       }
     } catch {
@@ -422,6 +542,11 @@ export async function streamCatalogSearch(
   if (buffer.trim()) {
     dispatchBlock(buffer);
   }
+
+  if (!signal?.aborted && completed && (collected.tracks.length > 0 || collected.albums.length > 0)) {
+    writeCache(cacheKey, collected, 3 * 60 * 1000);
+  }
+
   handlers.onDone?.();
 }
 
@@ -429,28 +554,59 @@ export async function getArtistProfile(
   artistName: string,
   signal?: AbortSignal,
 ): Promise<ArtistProfile> {
-  const res = await fetch(
+  const normalized = artistName.trim().toLowerCase();
+  const cacheKey = `catalog:artist:${normalized}`;
+  const cached = readCache<ArtistProfile>(cacheKey);
+  if (cached) return cached;
+
+  const existing = inFlightRequests.get(cacheKey);
+  if (existing) {
+    return existing as Promise<ArtistProfile>;
+  }
+
+  const promise = fetch(
     `${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}`,
     {
       headers: authHeaders(),
       signal,
     },
-  );
-  if (!res.ok) throw new Error('Falha ao carregar página do artista');
-  return (await res.json()) as ArtistProfile;
+  )
+    .then(async (res) => {
+      if (!res.ok) throw new Error('Falha ao carregar página do artista');
+      const data = (await res.json()) as ArtistProfile;
+      writeCache(cacheKey, data, 10 * 60 * 1000);
+      return data;
+    })
+    .finally(() => {
+      inFlightRequests.delete(cacheKey);
+    });
+
+  inFlightRequests.set(cacheKey, promise);
+  return promise;
+}
+
+export function prefetchArtistProfile(artistName: string): void {
+  const clean = artistName.trim();
+  if (!clean || clean === 'Arquivo Local') return;
+  void getArtistProfile(clean).catch(() => {});
 }
 
 export async function getTrackLyrics(
   track: Pick<CatalogTrack, 'title' | 'artist' | 'durationSeconds'>,
   signal?: AbortSignal,
 ): Promise<TrackLyricsResponse> {
+  const durationKey = track.durationSeconds > 0 ? Math.round(track.durationSeconds) : 0;
+  const cacheKey = `catalog:lyrics:${track.artist.trim().toLowerCase()}::${track.title.trim().toLowerCase()}::${durationKey}`;
+  const cached = readCache<TrackLyricsResponse>(cacheKey);
+  if (cached) return cached;
+
   const params = new URLSearchParams({
     title: track.title,
     artist: track.artist,
   });
 
-  if (track.durationSeconds > 0) {
-    params.set('durationSeconds', String(Math.round(track.durationSeconds)));
+  if (durationKey > 0) {
+    params.set('durationSeconds', String(durationKey));
   }
 
   const res = await fetch(`${API_BASE_URL}/api/catalog/lyrics?${params.toString()}`, {
@@ -461,7 +617,9 @@ export async function getTrackLyrics(
     return { found: false, synced: false, lines: [] };
   }
 
-  return (await res.json()) as TrackLyricsResponse;
+  const data = (await res.json()) as TrackLyricsResponse;
+  writeCache(cacheKey, data, data.found ? 30 * 60 * 1000 : 2 * 60 * 1000);
+  return data;
 }
 
 export async function getCurrentUser(tokenOverride?: string | null): Promise<AuthUser> {
@@ -473,12 +631,19 @@ export async function getCurrentUser(tokenOverride?: string | null): Promise<Aut
   return normalizeAuthUser(raw);
 }
 
-export async function getLikedTracks(): Promise<CatalogTrack[]> {
-  const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao carregar curtidas');
-  return (await res.json()) as CatalogTrack[];
+export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack[]> {
+  return cachedSingleFlight(
+    'library:likes',
+    60 * 1000,
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error('Falha ao carregar curtidas');
+      return (await res.json()) as CatalogTrack[];
+    },
+    forceRefresh,
+  );
 }
 
 export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {
@@ -491,14 +656,24 @@ export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao atualizar curtida');
+  invalidateCacheByPrefix('library:likes');
+  invalidateCacheByPrefix('recs:');
+  invalidateCacheByPrefix('catalog:artist:');
 }
 
-export async function getPlaybackHistory(): Promise<CatalogTrack[]> {
-  const res = await fetch(`${API_BASE_URL}/api/library/history`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao carregar histórico');
-  return (await res.json()) as CatalogTrack[];
+export async function getPlaybackHistory(forceRefresh = false): Promise<CatalogTrack[]> {
+  return cachedSingleFlight(
+    'library:history',
+    30 * 1000,
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/library/history`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error('Falha ao carregar histórico');
+      return (await res.json()) as CatalogTrack[];
+    },
+    forceRefresh,
+  );
 }
 
 export async function recordPlaybackHistory(track: CatalogTrack): Promise<void> {
@@ -511,6 +686,7 @@ export async function recordPlaybackHistory(track: CatalogTrack): Promise<void> 
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao registrar histórico');
+  invalidateCacheByPrefix('library:history');
 }
 
 export async function clearPlaybackHistory(): Promise<void> {
@@ -519,22 +695,40 @@ export async function clearPlaybackHistory(): Promise<void> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao limpar histórico');
+  invalidateCacheByPrefix('library:history');
 }
 
-export async function getPlaylists(): Promise<PlaylistSummary[]> {
-  const res = await fetch(`${API_BASE_URL}/api/playlists`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao carregar playlists');
-  return (await res.json()) as PlaylistSummary[];
+export async function getPlaylists(forceRefresh = false): Promise<PlaylistSummary[]> {
+  return cachedSingleFlight(
+    'playlists:list',
+    60 * 1000,
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/playlists`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error('Falha ao carregar playlists');
+      return (await res.json()) as PlaylistSummary[];
+    },
+    forceRefresh,
+  );
 }
 
-export async function getPlaylistDetail(playlistId: string): Promise<PlaylistDetail> {
-  const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao carregar detalhes da playlist');
-  return (await res.json()) as PlaylistDetail;
+export async function getPlaylistDetail(
+  playlistId: string,
+  forceRefresh = false,
+): Promise<PlaylistDetail> {
+  return cachedSingleFlight(
+    `playlists:detail:${playlistId}`,
+    60 * 1000,
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error('Falha ao carregar detalhes da playlist');
+      return (await res.json()) as PlaylistDetail;
+    },
+    forceRefresh,
+  );
 }
 
 export async function createPlaylist(
@@ -550,6 +744,7 @@ export async function createPlaylist(
     body: JSON.stringify({ name, description }),
   });
   if (!res.ok) throw new Error('Falha ao criar playlist');
+  invalidateCacheByPrefix('playlists:');
   return (await res.json()) as PlaylistSummary;
 }
 
@@ -567,6 +762,7 @@ export async function updatePlaylist(
     body: JSON.stringify({ name, description }),
   });
   if (!res.ok) throw new Error('Falha ao atualizar playlist');
+  invalidateCacheByPrefix('playlists:');
   return (await res.json()) as PlaylistSummary;
 }
 
@@ -576,6 +772,7 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error('Falha ao excluir playlist');
+  invalidateCacheByPrefix('playlists:');
 }
 
 export async function addTrackToPlaylist(
@@ -591,6 +788,8 @@ export async function addTrackToPlaylist(
     body: JSON.stringify(track),
   });
   if (!res.ok) throw new Error('Falha ao adicionar faixa à playlist');
+  invalidateCacheByPrefix('playlists:');
+  invalidateCacheByPrefix('recs:');
 }
 
 export async function removeTrackFromPlaylist(
@@ -606,6 +805,7 @@ export async function removeTrackFromPlaylist(
     },
   );
   if (!res.ok) throw new Error('Falha ao remover faixa da playlist');
+  invalidateCacheByPrefix('playlists:');
 }
 
 export async function reorderPlaylistTracks(
@@ -621,14 +821,24 @@ export async function reorderPlaylistTracks(
     body: JSON.stringify({ tracks }),
   });
   if (!res.ok) throw new Error('Falha ao reordenar faixas da playlist');
+  invalidateCacheByPrefix(`playlists:detail:${playlistId}`);
 }
 
-export async function getRecommendations(): Promise<RecommendationsPayload> {
-  const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
-    headers: authHeaders(),
-  });
-  if (!res.ok) throw new Error('Falha ao carregar recomendações');
-  return (await res.json()) as RecommendationsPayload;
+export async function getRecommendations(
+  forceRefresh = false,
+): Promise<RecommendationsPayload> {
+  return cachedSingleFlight(
+    'recs:payload',
+    5 * 60 * 1000,
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error('Falha ao carregar recomendações');
+      return (await res.json()) as RecommendationsPayload;
+    },
+    forceRefresh,
+  );
 }
 
 export async function recordListeningEvent(
@@ -643,6 +853,7 @@ export async function recordListeningEvent(
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error('Falha ao registrar evento de reprodução');
+  invalidateCacheByPrefix('recs:');
 }
 
 export async function recordSearchQuery(query: string): Promise<void> {

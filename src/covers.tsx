@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 
 interface AlbumArtProps {
@@ -7,16 +7,27 @@ interface AlbumArtProps {
   className?: string;
 }
 
-export function AlbumArt({ artworkUrl, alt, className = 'size-11 rounded-md' }: AlbumArtProps) {
+const failedArtworkUrls = new Set<string>();
+
+export const AlbumArt = memo(function AlbumArt({
+  artworkUrl,
+  alt,
+  className = 'size-11 rounded-md',
+}: AlbumArtProps) {
   const normalizedUrl = artworkUrl || null;
   const [prevUrl, setPrevUrl] = useState<string | null>(normalizedUrl);
-  const [src, setSrc] = useState<string | null>(normalizedUrl);
-  const [failed, setFailed] = useState(false);
+  const [src, setSrc] = useState<string | null>(() =>
+    normalizedUrl && failedArtworkUrls.has(normalizedUrl) ? null : normalizedUrl,
+  );
+  const [failed, setFailed] = useState<boolean>(() =>
+    Boolean(normalizedUrl && failedArtworkUrls.has(normalizedUrl)),
+  );
 
   if (prevUrl !== normalizedUrl) {
     setPrevUrl(normalizedUrl);
-    setSrc(normalizedUrl);
-    setFailed(false);
+    const alreadyFailed = Boolean(normalizedUrl && failedArtworkUrls.has(normalizedUrl));
+    setSrc(alreadyFailed ? null : normalizedUrl);
+    setFailed(alreadyFailed);
   }
 
   if (!src || failed) {
@@ -38,18 +49,24 @@ export function AlbumArt({ artworkUrl, alt, className = 'size-11 rounded-md' }: 
         src={src}
         alt={alt}
         loading="lazy"
+        decoding="async"
         onError={() => {
           if (!src.includes('hqdefault.jpg')) {
             const match = src.match(/\/vi\/([^/]+)\//);
             if (match?.[1]) {
-              setSrc(`https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`);
-              return;
+              const fallbackUrl = `https://i.ytimg.com/vi/${match[1]}/hqdefault.jpg`;
+              if (!failedArtworkUrls.has(fallbackUrl)) {
+                setSrc(fallbackUrl);
+                return;
+              }
             }
           }
+          failedArtworkUrls.add(src);
+          if (normalizedUrl) failedArtworkUrls.add(normalizedUrl);
           setFailed(true);
         }}
         className={`size-full object-cover ${isLetterboxedYtThumb ? 'scale-[1.34]' : ''}`}
       />
     </div>
   );
-}
+});

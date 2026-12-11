@@ -37,6 +37,7 @@ import {
   getTrackKey,
   getTrackLyrics,
   getTrendingTracks,
+  prefetchArtistProfile,
   recordListeningEvent,
   recordPlaybackHistory,
   recordSearchQuery,
@@ -179,12 +180,12 @@ export function App() {
     };
   }, [currentTrack, currentKey]);
 
-  const syncUserLibrary = useCallback(async () => {
+  const syncUserLibrary = useCallback(async (forceRefresh = false) => {
     const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
-      getLikedTracks(),
-      getPlaylists(),
-      getPlaybackHistory(),
-      getRecommendations().catch(() => ({ shelves: [], albums: [] })),
+      getLikedTracks(forceRefresh),
+      getPlaylists(forceRefresh),
+      getPlaybackHistory(forceRefresh),
+      getRecommendations(forceRefresh).catch(() => ({ shelves: [], albums: [] })),
       getPlaybackSession().catch(() => null),
     ]);
 
@@ -222,43 +223,47 @@ export function App() {
     async function loadInitial() {
       setIsLoading(true);
       setError(null);
-      try {
-        const trendingData = await getTrendingTracks();
-        if (!active) return;
 
-        setTrendingTracks(trendingData);
-        setQueue((prev) => (prev.length === 0 ? trendingData : prev));
+      const token = getStoredToken();
 
-        const token = getStoredToken();
-        if (token) {
-          try {
-            const profile = await getCurrentUser(token);
-            if (!active) return;
-            setCurrentUser(profile);
-            await syncUserLibrary();
-          } catch {
-            setStoredToken(null);
-            if (!active) return;
-            setCurrentUser(null);
-            setLikedTracks([]);
-            setLikedIds(new Set());
-            setPlaylists([]);
-            setHistoryTracks([]);
-            setRecommendationShelves([]);
-            setRecommendedAlbums([]);
-            setActiveAlbum(null);
-            setActiveArtist(null);
-            setIsArtistLoading(false);
-            setActivePlaylist(null);
-            setCreatingPlaylistPage(false);
-          }
-        }
-      } catch (err) {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Erro ao conectar na API');
-      } finally {
-        if (active) setIsLoading(false);
-      }
+      const trendingPromise = getTrendingTracks()
+        .then((trendingData) => {
+          if (!active) return;
+          setTrendingTracks(trendingData);
+          setQueue((prev) => (prev.length === 0 ? trendingData : prev));
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError(err instanceof Error ? err.message : 'Erro ao conectar na API');
+        });
+
+      const userPromise = token
+        ? getCurrentUser(token)
+            .then(async (profile) => {
+              if (!active) return;
+              setCurrentUser(profile);
+              await syncUserLibrary();
+            })
+            .catch(() => {
+              setStoredToken(null);
+              if (!active) return;
+              setCurrentUser(null);
+              setLikedTracks([]);
+              setLikedIds(new Set());
+              setPlaylists([]);
+              setHistoryTracks([]);
+              setRecommendationShelves([]);
+              setRecommendedAlbums([]);
+              setActiveAlbum(null);
+              setActiveArtist(null);
+              setIsArtistLoading(false);
+              setActivePlaylist(null);
+              setCreatingPlaylistPage(false);
+            })
+        : Promise.resolve();
+
+      await Promise.all([trendingPromise, userPromise]);
+      if (active) setIsLoading(false);
     }
 
     void loadInitial();
@@ -311,6 +316,9 @@ export function App() {
               receivedAnyEvent = true;
               setSearchOverview((prev) => ({ ...prev, query: trimmed, artists }));
               setSearchArtistsLoading(false);
+              if (artists[0]?.name) {
+                prefetchArtistProfile(artists[0].name);
+              }
             },
             onDone: () => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
@@ -348,7 +356,7 @@ export function App() {
           setSearchArtistsLoading(false);
         }
       }
-    }, 240);
+    }, 180);
 
     return () => {
       controller.abort();
@@ -407,7 +415,7 @@ export function App() {
           completed: reachedCompletion,
           skippedEarly,
         })
-          .then(() => getRecommendations())
+          .then(() => getRecommendations(true))
           .then((r) => {
             setRecommendationShelves(Array.isArray(r?.shelves) ? r.shelves : []);
             setRecommendedAlbums(Array.isArray(r?.albums) ? r.albums : []);
@@ -744,15 +752,17 @@ export function App() {
       } else if (e.key.toLowerCase() === 'm') {
         setMuted((prev) => !prev);
       } else if (e.key === 'ArrowRight') {
-        handleSeek(Math.min(duration || 0, currentTime + 10));
+        const now = audioRef.current?.currentTime ?? 0;
+        handleSeek(Math.min(duration || 0, now + 10));
       } else if (e.key === 'ArrowLeft') {
-        handleSeek(Math.max(0, currentTime - 10));
+        const now = audioRef.current?.currentTime ?? 0;
+        handleSeek(Math.max(0, now - 10));
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentTime, duration, handleSeek, handleTogglePlayPause]);
+  }, [duration, handleSeek, handleTogglePlayPause]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator) || !currentTrack) return;
@@ -798,7 +808,7 @@ export function App() {
     async (auth: AuthResponse) => {
       setCurrentUser(auth.user);
       try {
-        await syncUserLibrary();
+        await syncUserLibrary(true);
       } catch {
         setLikedTracks([]);
         setLikedIds(new Set());
@@ -938,14 +948,14 @@ export function App() {
 
       try {
         await toggleLikeTrack(track);
-        const recs = await getRecommendations().catch(() => null);
+        const recs = await getRecommendations(true).catch(() => null);
         if (recs) {
           setRecommendationShelves(Array.isArray(recs?.shelves) ? recs.shelves : []);
           setRecommendedAlbums(Array.isArray(recs?.albums) ? recs.albums : []);
         }
         notify(wasLiked ? 'Removida das curtidas' : 'Adicionada às curtidas');
       } catch {
-        await syncUserLibrary().catch(() => {});
+        await syncUserLibrary(true).catch(() => {});
       }
     },
     [currentUser, likedIds, notify, syncUserLibrary],
@@ -958,7 +968,7 @@ export function App() {
       await clearPlaybackHistory();
       notify('Histórico limpo');
     } catch {
-      await syncUserLibrary().catch(() => {});
+      await syncUserLibrary(true).catch(() => {});
     }
   }, [currentUser, notify, syncUserLibrary]);
 
@@ -1005,7 +1015,7 @@ export function App() {
         setSavedPlaylistCover(created.id, coverUrl);
       }
       setPlaylists((prev) => [created, ...prev]);
-      const detail = await getPlaylistDetail(created.id);
+      const detail = await getPlaylistDetail(created.id, true);
       setCreatingPlaylistPage(false);
       setActivePlaylist(detail);
       notify(`Playlist "${created.name}" criada`);
@@ -1022,7 +1032,7 @@ export function App() {
       }
       const created = await createPlaylist(name);
       setPlaylists((prev) => [created, ...prev]);
-      const detail = await getPlaylistDetail(created.id);
+      const detail = await getPlaylistDetail(created.id, true);
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
       setActiveAlbum(null);
@@ -1094,7 +1104,7 @@ export function App() {
       try {
         await reorderPlaylistTracks(activePlaylist.id, reordered);
       } catch {
-        const fresh = await getPlaylistDetail(activePlaylist.id);
+        const fresh = await getPlaylistDetail(activePlaylist.id, true);
         setActivePlaylist(fresh);
       }
     },
@@ -1123,9 +1133,9 @@ export function App() {
       }
       try {
         await addTrackToPlaylist(playlistId, track);
-        await syncUserLibrary();
+        await syncUserLibrary(true);
         if (activePlaylist?.id === playlistId) {
-          const updated = await getPlaylistDetail(playlistId);
+          const updated = await getPlaylistDetail(playlistId, true);
           setActivePlaylist(updated);
         }
         notify(`"${track.title}" adicionada à playlist`);
@@ -1144,7 +1154,7 @@ export function App() {
       }
       const created = await createPlaylist(name);
       await addTrackToPlaylist(created.id, track);
-      await syncUserLibrary();
+      await syncUserLibrary(true);
       notify(`Criada "${name}" e faixa adicionada`);
     },
     [currentUser, notify, syncUserLibrary],
@@ -1154,9 +1164,9 @@ export function App() {
     async (track: CatalogTrack) => {
       if (!activePlaylist) return;
       await removeTrackFromPlaylist(activePlaylist.id, track.provider, track.externalId);
-      const updated = await getPlaylistDetail(activePlaylist.id);
+      const updated = await getPlaylistDetail(activePlaylist.id, true);
       setActivePlaylist(updated);
-      await syncUserLibrary();
+      await syncUserLibrary(true);
       notify('Faixa removida da playlist');
     },
     [activePlaylist, notify, syncUserLibrary],
@@ -1298,6 +1308,7 @@ export function App() {
                     <p className="mt-1 text-sm text-pale-slate">
                       <button
                         type="button"
+                        onMouseEnter={() => prefetchArtistProfile(activeAlbum.artist)}
                         onClick={() => void handleOpenArtist(activeAlbum.artist)}
                         className="hover:text-white hover:underline"
                       >
