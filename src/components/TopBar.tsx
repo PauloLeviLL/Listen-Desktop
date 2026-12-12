@@ -9,6 +9,7 @@ import {
   Library,
   LogOut,
   Search,
+  Settings,
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../services/listenApi.ts';
@@ -27,6 +28,7 @@ export interface TopBarProps {
   onOpenLikes: () => void;
   onOpenHistory: () => void;
   onToggleLibrary: () => void;
+  onOpenAccount: () => void;
   onOpenAuth: () => void;
   onLogout: () => void;
 }
@@ -41,6 +43,7 @@ export function TopBar({
   onOpenLikes,
   onOpenHistory,
   onToggleLibrary,
+  onOpenAccount,
   onOpenAuth,
   onLogout,
 }: TopBarProps) {
@@ -99,9 +102,17 @@ export function TopBar({
       },
     },
     {
+      label: 'Conta e configurações',
+      icon: <Settings className="size-4" />,
+      isSeparator: true,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        onOpenAccount();
+      },
+    },
+    {
       label: 'Buscar músicas',
       icon: <Search className="size-4" />,
-      isSeparator: true,
       onClick: () => {
         setAccountMenuOpen(false);
         searchInputRef.current?.focus();
