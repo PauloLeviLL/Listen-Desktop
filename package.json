@@ -20,6 +20,8 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-deep-link": "^2.6.3",
     "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "clsx": "^2.1.1",
     "framer-motion": "^15.0.2",
     "lucide-react": "^1.88.0",

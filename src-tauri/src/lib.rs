@@ -1015,16 +1015,71 @@ fn write_offline_library_state(app: AppHandle, json: String) -> Result<(), Strin
   Ok(())
 }
 
+fn show_main_window(app: &AppHandle) {
+  if let Some(window) = app.get_webview_window("main") {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+  }
+}
+
+fn hide_to_tray(window: &tauri::Window) {
+  if window.hide().is_ok() {
+    let _ = window.emit("tray-hidden", ());
+  }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+  use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+  use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+  let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+  let menu = Menu::with_items(
+    app,
+    &[
+      &item("open", "Abrir Listen")?,
+      &PredefinedMenuItem::separator(app)?,
+      &item("toggle", "Tocar/Pausar")?,
+      &item("prev", "Anterior")?,
+      &item("next", "Próxima")?,
+      &PredefinedMenuItem::separator(app)?,
+      &item("quit", "Sair")?,
+    ],
+  )?;
+  let mut tray = TrayIconBuilder::with_id("main")
+    .tooltip("Listen")
+    .menu(&menu)
+    .show_menu_on_left_click(false)
+    .on_menu_event(|app, event| match event.id.as_ref() {
+      "open" => show_main_window(app),
+      "quit" => app.exit(0),
+      command => {
+        let _ = app.emit("tray-command", command);
+      }
+    })
+    .on_tray_icon_event(|tray, event| {
+      if let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+      } = event
+      {
+        show_main_window(tray.app_handle());
+      }
+    });
+  if let Some(icon) = app.default_window_icon() {
+    tray = tray.icon(icon.clone());
+  }
+  tray.build(app)?;
+  Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
     .manage(DownloadManagerState::default())
     .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-      if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-      }
+      show_main_window(app);
 
       let urls = extract_listen_urls(&args);
       if !urls.is_empty() {
@@ -1033,6 +1088,24 @@ pub fn run() {
     }))
     .plugin(tauri_plugin_opener::init())
     .plugin(tauri_plugin_deep_link::init())
+    .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_process::init())
+    .on_window_event(|window, event| {
+      // Só esconde se a bandeja existir; sem ela o usuário não conseguiria voltar.
+      if window.app_handle().tray_by_id("main").is_none() {
+        return;
+      }
+      match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          api.prevent_close();
+          hide_to_tray(window);
+        }
+        tauri::WindowEvent::Resized(_) if window.is_minimized().unwrap_or(false) => {
+          hide_to_tray(window);
+        }
+        _ => {}
+      }
+    })
     .invoke_handler(tauri::generate_handler![
       download_track_audio,
       cancel_track_download,
@@ -1046,6 +1119,10 @@ pub fn run() {
         if let Err(error) = reconcile_records_with_disk(&dir, &[], true) {
           log::error!("Falha ao reconciliar biblioteca offline: {error}");
         }
+      }
+
+      if let Err(error) = setup_tray(app) {
+        log::error!("Falha ao criar ícone na bandeja: {error}");
       }
 
       #[cfg(desktop)]
