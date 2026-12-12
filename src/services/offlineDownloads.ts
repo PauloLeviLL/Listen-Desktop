@@ -1,5 +1,7 @@
 import {
+  checkRemoteTrackAvailability,
   getTrackKey,
+  resolveTrackPlayback,
   type CatalogTrack,
   type PlaylistDetail,
   type RecommendedAlbum,
@@ -89,7 +91,9 @@ function createDownloadId(trackKey: string): string {
     .slice(2, 6)}`;
 }
 
-export function getAlbumCollectionId(album: Pick<RecommendedAlbum, 'id' | 'title' | 'artist'>): string {
+export function getAlbumCollectionId(
+  album: Pick<RecommendedAlbum, 'id' | 'title' | 'artist'>,
+): string {
   const normArtist = (album.artist || 'artista').trim().toLowerCase();
   const normTitle = (album.title || 'album').trim().toLowerCase();
   return `album:${normArtist}::${normTitle}`;
@@ -476,7 +480,7 @@ export class OfflineDownloadManager {
       status: 'queued',
       percent: 0,
       bytesReceived: 0,
-      totalBytes: track.durationSeconds > 0 ? null : null,
+      totalBytes: null,
       errorMessage: null,
       record: null,
       updatedAt: Date.now(),
@@ -655,10 +659,7 @@ export class OfflineDownloadManager {
   }
 
   private async drainQueue(): Promise<void> {
-    while (
-      this.activeDownloadIdsByKey.size > 0 &&
-      this.queueOrder.length > 0
-    ) {
+    while (this.queueOrder.length > 0) {
       const runningCount = Array.from(this.trackEntries.values()).filter(
         (e) => e.status === 'downloading',
       ).length;
@@ -685,7 +686,12 @@ export class OfflineDownloadManager {
       });
       this.emitChange();
 
-      void this.executeSingleDownload(nextKey, entry.downloadId, entry.track, controller.signal);
+      void this.executeSingleDownload(
+        nextKey,
+        entry.downloadId,
+        entry.track,
+        controller.signal,
+      );
     }
   }
 
@@ -696,6 +702,40 @@ export class OfflineDownloadManager {
     signal: AbortSignal,
   ): Promise<void> {
     try {
+      const availability = await checkRemoteTrackAvailability(track, signal).catch(
+        () => null,
+      );
+      if (signal.aborted) return;
+
+      if (availability && availability.modality !== 'LICENSED STREAM') {
+        const resolution = await resolveTrackPlayback(track, signal).catch(() => null);
+        if (signal.aborted) return;
+
+        if (!resolution || resolution.modality !== 'LICENSED STREAM' || !resolution.streamUrl) {
+          const reason =
+            resolution?.reason ||
+            availability.reason ||
+            (availability.modality === 'YOUTUBE EMBED'
+              ? 'Faixa reproduzida via YouTube Embed sem stream de áudio direto para download offline.'
+              : 'Faixa indisponível para download offline.');
+
+          const currentEntry = this.trackEntries.get(key);
+          if (currentEntry && currentEntry.downloadId === downloadId && currentEntry.status !== 'cancelled') {
+            this.trackEntries.set(key, {
+              ...currentEntry,
+              status: 'error',
+              percent: null,
+              errorMessage: reason,
+              record: null,
+              updatedAt: Date.now(),
+            });
+            this.emitChange();
+            this.schedulePersist();
+          }
+          return;
+        }
+      }
+
       const result = await downloadTrackToDevice(track, {
         downloadId,
         signal,

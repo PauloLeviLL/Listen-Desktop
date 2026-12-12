@@ -22,6 +22,7 @@ import {
   type CatalogTrack,
   type RepeatMode,
 } from '../services/listenApi.ts';
+import type { PlaybackLifecycleState } from '../services/playbackManager.ts';
 import type { PanelTab } from './NowPlayingPanel.tsx';
 import { IconButton } from './ui/icon-button.tsx';
 
@@ -33,6 +34,8 @@ function fillStyle(percent: number): CSSProperties {
 interface PlayerBarProps {
   track: CatalogTrack | null;
   isPlaying: boolean;
+  playbackState?: PlaybackLifecycleState;
+  statusMessage?: string | null;
   currentTime: number;
   duration: number;
   shuffle: boolean;
@@ -57,6 +60,8 @@ interface PlayerBarProps {
 export function PlayerBar({
   track,
   isPlaying,
+  playbackState = 'idle',
+  statusMessage = null,
   currentTime,
   duration,
   shuffle,
@@ -81,6 +86,19 @@ export function PlayerBar({
   const clampedTime = Math.min(currentTime, maxDuration || currentTime);
   const progress = maxDuration > 0 ? (clampedTime / maxDuration) * 100 : 0;
 
+  const isResolvingOrLoading =
+    playbackState === 'resolving' || playbackState === 'loading';
+  const isUnavailableOrError =
+    playbackState === 'unavailable' || playbackState === 'error';
+
+  const secondaryLabel = !track
+    ? 'Selecione uma música para começar'
+    : isResolvingOrLoading
+      ? `${track.artist} · Carregando...`
+      : isUnavailableOrError
+        ? statusMessage || `${track.artist} · Indisponível`
+        : track.artist;
+
   const repeatLabel =
     repeat === 'off'
       ? 'Repetir: desligado'
@@ -102,8 +120,13 @@ export function PlayerBar({
             <div className="truncate text-sm font-semibold text-white">
               {track ? track.title : 'Nenhuma faixa tocando'}
             </div>
-            <div className="truncate text-xs text-zinc-400">
-              {track ? track.artist : 'Selecione uma música para começar'}
+            <div
+              title={secondaryLabel}
+              className={`truncate text-xs ${
+                isUnavailableOrError ? 'text-zinc-300' : 'text-zinc-400'
+              }`}
+            >
+              {secondaryLabel}
             </div>
           </div>
           {track && !track.isLocal && (

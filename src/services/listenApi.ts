@@ -1,5 +1,31 @@
 export type RepeatMode = 'off' | 'all' | 'one';
 
+export type PlaybackModality =
+  | 'LOCAL'
+  | 'LICENSED STREAM'
+  | 'YOUTUBE EMBED'
+  | 'UNAVAILABLE';
+
+export interface TrackAvailabilityResponse {
+  provider: string;
+  externalId: string;
+  available: boolean;
+  modality: PlaybackModality;
+  fromLocalDisk?: boolean;
+  reason?: string;
+}
+
+export interface PlaybackResolutionResponse {
+  provider: string;
+  externalId: string;
+  available?: boolean;
+  modality: PlaybackModality;
+  streamUrl?: string | null;
+  embedVideoId?: string | null;
+  expiresAtUtc?: string | null;
+  reason?: string | null;
+}
+
 export interface CatalogTrack {
   provider: string;
   externalId: string;
@@ -125,7 +151,7 @@ const TOKEN_STORAGE_KEY = 'listen.auth.token';
 
 export const API_BASE_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
-  'http://localhost:5000'
+  'https://listen-api-y1p6.onrender.com'
 ).replace(/\/+$/, '');
 
 let memoryToken: string | null = null;
@@ -173,6 +199,52 @@ function invalidateCacheByPrefix(prefix: string): void {
 export function clearApiCache(): void {
   responseCache.clear();
   inFlightRequests.clear();
+}
+
+async function readJsonSafe<T>(res: Response, fallbackMessage: string): Promise<T> {
+  if (res.status === 204 || res.status === 205) {
+    return null as T;
+  }
+
+  const rawText = await res.text();
+  if (!res.ok) {
+    const cleanText = rawText.trim();
+    if (cleanText && !cleanText.startsWith('<')) {
+      try {
+        const errJson = JSON.parse(cleanText) as {
+          message?: string;
+          title?: string;
+          detail?: string;
+        };
+        const msg = errJson.message || errJson.detail || errJson.title;
+        if (msg) {
+          throw new Error(msg);
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof Error && parseErr.name === 'Error') {
+          throw parseErr;
+        }
+        throw new Error(`${cleanText.slice(0, 200)} (${res.status})`, {
+          cause: parseErr,
+        });
+      }
+    }
+    throw new Error(`${fallbackMessage} (${res.status})`);
+  }
+
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return null as T;
+  }
+
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch (parseErr) {
+    throw new Error(
+      `A API retornou uma resposta em formato inválido (não-JSON) em ${res.url || 'endpoint'}.`,
+      { cause: parseErr },
+    );
+  }
 }
 
 async function cachedSingleFlight<T>(
@@ -260,10 +332,6 @@ export function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-/**
- * Monta a URL de download passando pela API do Listen (?download=1) para evitar
- * bloqueio de CORS no navegador/WebView ao redirecionar para googlevideo.com.
- */
 export function resolveTrackDownloadUrl(
   track: Pick<CatalogTrack, 'externalId' | 'streamUrl'>,
 ): string {
@@ -292,6 +360,79 @@ export function resolveTrackDownloadUrl(
   return '';
 }
 
+function buildPlaybackResolveBody(track: CatalogTrack) {
+  return {
+    provider: track.provider,
+    externalId: track.externalId,
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    durationSeconds: track.durationSeconds,
+    streamUrl: track.streamUrl,
+  };
+}
+
+export async function resolveTrackPlayback(
+  track: CatalogTrack,
+  signal?: AbortSignal,
+): Promise<PlaybackResolutionResponse | null> {
+  if (track.isLocal) return null;
+
+  const key = `playback:resolve:${getTrackKey(track)}`;
+  const cached = readCache<PlaybackResolutionResponse>(key);
+  if (cached) return cached;
+
+  const res = await fetch(`${API_BASE_URL}/api/playback/resolve`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify(buildPlaybackResolveBody(track)),
+    signal,
+  });
+
+  const data = await readJsonSafe<PlaybackResolutionResponse>(
+    res,
+    'Falha ao resolver reprodução da faixa',
+  );
+  if (!data) return null;
+
+  writeCache(key, data, 30 * 1000);
+  return data;
+}
+
+export async function checkRemoteTrackAvailability(
+  track: CatalogTrack,
+  signal?: AbortSignal,
+): Promise<TrackAvailabilityResponse | null> {
+  if (track.isLocal) return null;
+
+  const key = `playback:availability:${getTrackKey(track)}`;
+  const cached = readCache<TrackAvailabilityResponse>(key);
+  if (cached) return cached;
+
+  const res = await fetch(`${API_BASE_URL}/api/playback/availability`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+    },
+    body: JSON.stringify(buildPlaybackResolveBody(track)),
+    signal,
+  });
+
+  if (!res.ok) return null;
+  const data = await readJsonSafe<TrackAvailabilityResponse>(
+    res,
+    'Falha ao checar disponibilidade',
+  );
+  if (!data) return null;
+
+  writeCache(key, data, 30 * 1000);
+  return data;
+}
+
 function normalizeAuthUser(raw: Partial<AuthUser> & { name?: string }): AuthUser {
   const resolvedDisplayName = (
     raw.displayName ??
@@ -311,67 +452,25 @@ function normalizeAuthUser(raw: Partial<AuthUser> & { name?: string }): AuthUser
   };
 }
 
-async function parseErrorMessage(res: Response, fallbackMessage: string): Promise<string> {
-  try {
-    const contentType = res.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json') || contentType.includes('application/problem+json')) {
-      const data = (await res.json()) as {
-        message?: string;
-        title?: string;
-        detail?: string;
-        errors?: Record<string, string[]>;
-      };
-      if (data?.message) return data.message;
-      if (data?.detail) return data.detail;
-      if (data?.errors) {
-        const firstFieldErrors = Object.values(data.errors).flat();
-        if (firstFieldErrors.length > 0 && firstFieldErrors[0]) {
-          return firstFieldErrors[0];
-        }
-      }
-      if (data?.title && res.status !== 400 && res.status !== 401) {
-        return data.title;
-      }
-    } else {
-      const text = (await res.text()).trim();
-      if (text && text.length <= 240 && !text.startsWith('<')) {
-        return text;
-      }
-    }
-  } catch {
-    // Mantém mensagem padrão
-  }
-
-  if (res.status === 429) {
-    return 'Muitas tentativas em sequência. Aguarde alguns instantes e tente novamente.';
-  }
-  if (res.status >= 500) {
-    return 'O servidor encontrou um erro interno. Tente novamente em instantes.';
-  }
-  return fallbackMessage;
-}
-
 async function parseAuthResponse(res: Response, fallbackMessage: string): Promise<AuthResponse> {
-  if (!res.ok) {
-    const message = await parseErrorMessage(res, fallbackMessage);
-    throw new Error(message);
-  }
-
-  const raw = (await res.json()) as AuthResponse;
+  const raw = await readJsonSafe<AuthResponse>(res, fallbackMessage);
   return {
     ...raw,
-    user: normalizeAuthUser(raw.user ?? {}),
+    user: normalizeAuthUser(raw?.user ?? {}),
   };
 }
 
 function handleNetworkError(err: unknown, fallbackMessage: string): never {
   if (err instanceof TypeError) {
-    throw new Error('Não foi possível conectar à API do Listen. Verifique se o servidor está ativo.');
+    throw new Error(
+      'Não foi possível conectar à API do Listen. Verifique se o servidor está ativo.',
+      { cause: err },
+    );
   }
   if (err instanceof Error) {
     throw err;
   }
-  throw new Error(fallbackMessage);
+  throw new Error(fallbackMessage, { cause: err });
 }
 
 export async function loginUser(email: string, password: string): Promise<AuthResponse> {
@@ -433,8 +532,8 @@ export async function loginWithGoogle(idToken: string): Promise<AuthResponse> {
 export async function getTrendingTracks(): Promise<CatalogTrack[]> {
   return cachedSingleFlight('catalog:trending', 5 * 60 * 1000, async () => {
     const res = await fetch(`${API_BASE_URL}/api/catalog/trending`);
-    if (!res.ok) throw new Error('Falha ao carregar faixas em alta');
-    return (await res.json()) as CatalogTrack[];
+    const data = await readJsonSafe<CatalogTrack[]>(res, 'Falha ao carregar faixas em alta');
+    return Array.isArray(data) ? data : [];
   });
 }
 
@@ -451,12 +550,12 @@ export async function searchCatalogTracks(
     `${API_BASE_URL}/api/catalog/search?q=${encodeURIComponent(query)}`,
     { signal },
   );
-  if (!res.ok) throw new Error('Falha na busca do catálogo');
-  const data = (await res.json()) as CatalogTrack[];
-  if (data.length > 0) {
-    writeCache(cacheKey, data, 3 * 60 * 1000);
+  const data = await readJsonSafe<CatalogTrack[]>(res, 'Falha na busca do catálogo');
+  const list = Array.isArray(data) ? data : [];
+  if (list.length > 0) {
+    writeCache(cacheKey, list, 3 * 60 * 1000);
   }
-  return data;
+  return list;
 }
 
 export async function searchCatalogOverview(
@@ -475,12 +574,20 @@ export async function searchCatalogOverview(
       signal,
     },
   );
-  if (!res.ok) throw new Error('Falha ao buscar artistas, álbuns e músicas');
-  const data = (await res.json()) as CatalogSearchOverview;
-  if (data.tracks.length > 0 || data.albums.length > 0) {
-    writeCache(cacheKey, data, 3 * 60 * 1000);
+  const data = await readJsonSafe<CatalogSearchOverview>(
+    res,
+    'Falha ao buscar artistas, álbuns e músicas',
+  );
+  const normalizedOverview: CatalogSearchOverview = {
+    query: data?.query ?? query.trim(),
+    artists: Array.isArray(data?.artists) ? data.artists : [],
+    albums: Array.isArray(data?.albums) ? data.albums : [],
+    tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+  };
+  if (normalizedOverview.tracks.length > 0 || normalizedOverview.albums.length > 0) {
+    writeCache(cacheKey, normalizedOverview, 3 * 60 * 1000);
   }
-  return data;
+  return normalizedOverview;
 }
 
 export async function streamCatalogSearch(
@@ -539,7 +646,10 @@ export async function streamCatalogSearch(
     }
 
     if (dataLines.length === 0) return;
-    const rawData = dataLines.join('\n');
+    const rawData = dataLines.join('\n').trim();
+    if (!rawData || (!rawData.startsWith('{') && !rawData.startsWith('['))) {
+      return;
+    }
 
     try {
       const parsed = JSON.parse(rawData) as unknown;
@@ -557,7 +667,7 @@ export async function streamCatalogSearch(
         handlers.onDone?.();
       }
     } catch {
-      // Ignora chunk JSON incompleto ou inválido
+      // Ignora chunk JSON inválido
     }
   };
 
@@ -608,8 +718,10 @@ export async function getArtistProfile(
     },
   )
     .then(async (res) => {
-      if (!res.ok) throw new Error('Falha ao carregar página do artista');
-      const data = (await res.json()) as ArtistProfile;
+      const data = await readJsonSafe<ArtistProfile>(
+        res,
+        'Falha ao carregar página do artista',
+      );
       writeCache(cacheKey, data, 10 * 60 * 1000);
       return data;
     })
@@ -653,18 +765,21 @@ export async function getTrackLyrics(
     return { found: false, synced: false, lines: [] };
   }
 
-  const data = (await res.json()) as TrackLyricsResponse;
-  writeCache(cacheKey, data, data.found ? 30 * 60 * 1000 : 2 * 60 * 1000);
-  return data;
+  const data = await readJsonSafe<TrackLyricsResponse>(res, 'Falha ao carregar letras')
+    .catch(() => ({ found: false, synced: false, lines: [] }));
+  writeCache(cacheKey, data, data?.found ? 30 * 60 * 1000 : 2 * 60 * 1000);
+  return data ?? { found: false, synced: false, lines: [] };
 }
 
 export async function getCurrentUser(tokenOverride?: string | null): Promise<AuthUser> {
   const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
     headers: authHeaders(tokenOverride),
   });
-  if (!res.ok) throw new Error('Sessão inválida');
-  const raw = (await res.json()) as Partial<AuthUser> & { name?: string };
-  return normalizeAuthUser(raw);
+  const raw = await readJsonSafe<Partial<AuthUser> & { name?: string }>(
+    res,
+    'Sessão inválida',
+  );
+  return normalizeAuthUser(raw ?? {});
 }
 
 export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack[]> {
@@ -675,8 +790,8 @@ export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack
       const res = await fetch(`${API_BASE_URL}/api/library/likes`, {
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error('Falha ao carregar curtidas');
-      return (await res.json()) as CatalogTrack[];
+      const data = await readJsonSafe<CatalogTrack[]>(res, 'Falha ao carregar curtidas');
+      return Array.isArray(data) ? data : [];
     },
     forceRefresh,
   );
@@ -691,7 +806,7 @@ export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {
     },
     body: JSON.stringify(track),
   });
-  if (!res.ok) throw new Error('Falha ao atualizar curtida');
+  await readJsonSafe<unknown>(res, 'Falha ao atualizar curtida');
   invalidateCacheByPrefix('library:likes');
   invalidateCacheByPrefix('recs:');
   invalidateCacheByPrefix('catalog:artist:');
@@ -705,8 +820,8 @@ export async function getPlaybackHistory(forceRefresh = false): Promise<CatalogT
       const res = await fetch(`${API_BASE_URL}/api/library/history`, {
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error('Falha ao carregar histórico');
-      return (await res.json()) as CatalogTrack[];
+      const data = await readJsonSafe<CatalogTrack[]>(res, 'Falha ao carregar histórico');
+      return Array.isArray(data) ? data : [];
     },
     forceRefresh,
   );
@@ -721,7 +836,7 @@ export async function recordPlaybackHistory(track: CatalogTrack): Promise<void> 
     },
     body: JSON.stringify(track),
   });
-  if (!res.ok) throw new Error('Falha ao registrar histórico');
+  await readJsonSafe<unknown>(res, 'Falha ao registrar histórico');
   invalidateCacheByPrefix('library:history');
 }
 
@@ -730,7 +845,7 @@ export async function clearPlaybackHistory(): Promise<void> {
     method: 'DELETE',
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error('Falha ao limpar histórico');
+  await readJsonSafe<unknown>(res, 'Falha ao limpar histórico');
   invalidateCacheByPrefix('library:history');
 }
 
@@ -742,8 +857,8 @@ export async function getPlaylists(forceRefresh = false): Promise<PlaylistSummar
       const res = await fetch(`${API_BASE_URL}/api/playlists`, {
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error('Falha ao carregar playlists');
-      return (await res.json()) as PlaylistSummary[];
+      const data = await readJsonSafe<PlaylistSummary[]>(res, 'Falha ao carregar playlists');
+      return Array.isArray(data) ? data : [];
     },
     forceRefresh,
   );
@@ -760,8 +875,7 @@ export async function getPlaylistDetail(
       const res = await fetch(`${API_BASE_URL}/api/playlists/${playlistId}`, {
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error('Falha ao carregar detalhes da playlist');
-      return (await res.json()) as PlaylistDetail;
+      return await readJsonSafe<PlaylistDetail>(res, 'Falha ao carregar detalhes da playlist');
     },
     forceRefresh,
   );
@@ -779,9 +893,7 @@ export async function createPlaylist(
     },
     body: JSON.stringify({ name, description }),
   });
-  if (!res.ok) throw new Error('Falha ao criar playlist');
-  invalidateCacheByPrefix('playlists:');
-  return (await res.json()) as PlaylistSummary;
+  return await readJsonSafe<PlaylistSummary>(res, 'Falha ao criar playlist');
 }
 
 export async function updatePlaylist(
@@ -797,9 +909,8 @@ export async function updatePlaylist(
     },
     body: JSON.stringify({ name, description }),
   });
-  if (!res.ok) throw new Error('Falha ao atualizar playlist');
   invalidateCacheByPrefix('playlists:');
-  return (await res.json()) as PlaylistSummary;
+  return await readJsonSafe<PlaylistSummary>(res, 'Falha ao atualizar playlist');
 }
 
 export async function deletePlaylist(playlistId: string): Promise<void> {
@@ -807,7 +918,7 @@ export async function deletePlaylist(playlistId: string): Promise<void> {
     method: 'DELETE',
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error('Falha ao excluir playlist');
+  await readJsonSafe<unknown>(res, 'Falha ao excluir playlist');
   invalidateCacheByPrefix('playlists:');
 }
 
@@ -823,7 +934,7 @@ export async function addTrackToPlaylist(
     },
     body: JSON.stringify(track),
   });
-  if (!res.ok) throw new Error('Falha ao adicionar faixa à playlist');
+  await readJsonSafe<unknown>(res, 'Falha ao adicionar faixa à playlist');
   invalidateCacheByPrefix('playlists:');
   invalidateCacheByPrefix('recs:');
 }
@@ -840,7 +951,7 @@ export async function removeTrackFromPlaylist(
       headers: authHeaders(),
     },
   );
-  if (!res.ok) throw new Error('Falha ao remover faixa da playlist');
+  await readJsonSafe<unknown>(res, 'Falha ao remover faixa da playlist');
   invalidateCacheByPrefix('playlists:');
 }
 
@@ -861,7 +972,7 @@ export async function reorderPlaylistTracks(
       })),
     }),
   });
-  if (!res.ok) throw new Error('Falha ao reordenar faixas da playlist');
+  await readJsonSafe<unknown>(res, 'Falha ao reordenar faixas da playlist');
   invalidateCacheByPrefix(`playlists:detail:${playlistId}`);
 }
 
@@ -875,8 +986,14 @@ export async function getRecommendations(
       const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
         headers: authHeaders(),
       });
-      if (!res.ok) throw new Error('Falha ao carregar recomendações');
-      return (await res.json()) as RecommendationsPayload;
+      const data = await readJsonSafe<RecommendationsPayload>(
+        res,
+        'Falha ao carregar recomendações',
+      );
+      return {
+        shelves: Array.isArray(data?.shelves) ? data.shelves : [],
+        albums: Array.isArray(data?.albums) ? data.albums : [],
+      };
     },
     forceRefresh,
   );
@@ -893,7 +1010,7 @@ export async function recordListeningEvent(
     },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Falha ao registrar evento de reprodução');
+  await readJsonSafe<unknown>(res, 'Falha ao registrar evento de reprodução');
   invalidateCacheByPrefix('recs:');
 }
 
@@ -907,7 +1024,7 @@ export async function recordSearchQuery(query: string): Promise<void> {
     body: JSON.stringify({ query }),
   });
   if (res.status === 404) return;
-  if (!res.ok) throw new Error('Falha ao registrar busca');
+  await readJsonSafe<unknown>(res, 'Falha ao registrar busca');
 }
 
 export async function getPlaybackSession(): Promise<PlaybackSessionPayload | null> {
@@ -915,8 +1032,10 @@ export async function getPlaybackSession(): Promise<PlaybackSessionPayload | nul
     headers: authHeaders(),
   });
   if (res.status === 204 || res.status === 404) return null;
-  if (!res.ok) throw new Error('Falha ao carregar sessão de reprodução');
-  return (await res.json()) as PlaybackSessionPayload;
+  return await readJsonSafe<PlaybackSessionPayload | null>(
+    res,
+    'Falha ao carregar sessão de reprodução',
+  );
 }
 
 export async function savePlaybackSession(
@@ -931,5 +1050,5 @@ export async function savePlaybackSession(
     body: JSON.stringify(payload),
   });
   if (res.status === 404) return;
-  if (!res.ok) throw new Error('Falha ao salvar sessão de reprodução');
+  await readJsonSafe<unknown>(res, 'Falha ao salvar sessão de reprodução');
 }
