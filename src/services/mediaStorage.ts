@@ -1,11 +1,29 @@
 import type { CatalogTrack } from './listenApi';
 import { getTrackKey, resolveTrackDownloadUrl } from './listenApi';
+import { singleFlightByKey, type InFlightOperation } from './singleFlight';
 
 const AUDIO_CACHE_NAME = 'listen-audio-cache-v1';
 const META_STORAGE_KEY = 'listen.audio.cache.meta.v1';
 const DOWNLOAD_INDEX_STORAGE_KEY = 'listen.audio.downloads.v1';
 const OFFLINE_STATE_STORAGE_KEY = 'listen.offline.library.v1';
 const MAX_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB
+const audioCacheOperations = new Map<string, InFlightOperation<boolean>>();
+let cacheMutationQueue: Promise<void> = Promise.resolve();
+
+async function serializeCacheMutation<T>(operation: () => Promise<T>): Promise<T> {
+  const previous = cacheMutationQueue;
+  let release!: () => void;
+  cacheMutationQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
 
 interface CachedAudioMeta {
   key: string;
@@ -324,58 +342,107 @@ export async function cacheAudioFromStream(
   track: CatalogTrack,
   sourceUrl?: string,
   signal?: AbortSignal,
-): Promise<string | null> {
-  if (track.isLocal) return getDownloadedAudioObjectUrl(track);
+): Promise<boolean> {
+  if (track.isLocal) return false;
   const targetUrl = resolveTrackDownloadUrl({
     externalId: track.externalId,
     streamUrl: sourceUrl || track.streamUrl || '',
   });
-  if (!targetUrl) return null;
-  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  if (!targetUrl) return false;
+  if (typeof window === 'undefined' || !('caches' in window)) return false;
 
   const key = getTrackKey(track);
 
-  try {
-    const res = await fetch(targetUrl, {
-      signal,
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
+  return singleFlightByKey(audioCacheOperations, key, signal, async (sharedSignal) => {
+    try {
+      const cache = await window.caches.open(AUDIO_CACHE_NAME);
+      const cacheKeyUrl = `https://listen.local/audio-cache/${encodeURIComponent(key)}`;
+      const existing = await cache.match(cacheKeyUrl);
+      if (existing) {
+        const meta = readCacheMeta();
+        if (meta[key]) return true;
 
-    const blob = await res.blob();
-    if (!blob || blob.size < 1024) return null;
+        const cachedSize = Number(existing.headers.get('Content-Length'));
+        if (cachedSize >= 1024) {
+          const now = Date.now();
+          meta[key] = {
+            key,
+            title: track.title,
+            artist: track.artist,
+            sizeBytes: cachedSize,
+            cachedAt: now,
+            lastAccessedAt: now,
+          };
+          await serializeCacheMutation(async () => {
+            const latestMeta = readCacheMeta();
+            latestMeta[key] = meta[key];
+            writeCacheMeta(latestMeta);
+          });
+          return true;
+        }
+      }
 
-    const cache = await window.caches.open(AUDIO_CACHE_NAME);
-    const meta = readCacheMeta();
-    await evictIfNeeded(cache, meta, blob.size);
+      const res = await fetch(targetUrl, {
+        signal: sharedSignal,
+        cache: 'no-store',
+      });
+      if (!res.ok || sharedSignal.aborted) return false;
 
-    const cacheKeyUrl = `https://listen.local/audio-cache/${encodeURIComponent(key)}`;
-    const contentType = blob.type || 'audio/mpeg';
+      const blob = await res.blob();
+      if (!blob || blob.size < 1024 || sharedSignal.aborted) return false;
 
-    await cache.put(
-      cacheKeyUrl,
-      new Response(blob, {
-        headers: {
-          'Content-Type': contentType,
-          'Content-Length': String(blob.size),
-        },
-      }),
-    );
+      return await serializeCacheMutation(async () => {
+        if (sharedSignal.aborted) return false;
 
-    meta[key] = {
-      key,
-      title: track.title,
-      artist: track.artist,
-      sizeBytes: blob.size,
-      cachedAt: Date.now(),
-      lastAccessedAt: Date.now(),
-    };
-    writeCacheMeta(meta);
+        const meta = readCacheMeta();
+        const existing = await cache.match(cacheKeyUrl);
+        if (existing) {
+          const cachedSize = Number(existing.headers.get('Content-Length'));
+          if (cachedSize >= 1024) {
+            const now = Date.now();
+            meta[key] = {
+              key,
+              title: track.title,
+              artist: track.artist,
+              sizeBytes: cachedSize,
+              cachedAt: now,
+              lastAccessedAt: now,
+            };
+            writeCacheMeta(meta);
+            return true;
+          }
+        }
 
-    return URL.createObjectURL(blob);
-  } catch {
-    return null;
-  }
+        await evictIfNeeded(cache, meta, blob.size);
+        if (sharedSignal.aborted) return false;
+
+        const contentType = blob.type || 'audio/mpeg';
+        await cache.put(
+          cacheKeyUrl,
+          new Response(blob, {
+            headers: {
+              'Content-Type': contentType,
+              'Content-Length': String(blob.size),
+            },
+          }),
+        );
+
+        const now = Date.now();
+        meta[key] = {
+          key,
+          title: track.title,
+          artist: track.artist,
+          sizeBytes: blob.size,
+          cachedAt: now,
+          lastAccessedAt: now,
+        };
+        writeCacheMeta(meta);
+        return true;
+      });
+    } catch {
+      return false;
+    }
+  }).then((result) => result ?? false);
 }
 
 export function sanitizeDownloadFilename(title: string, artist: string): string {

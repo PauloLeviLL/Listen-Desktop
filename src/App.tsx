@@ -113,6 +113,7 @@ export function App() {
   const searchRequestIdRef = useRef(0);
   const artistRequestIdRef = useRef(0);
   const playbackRequestIdRef = useRef(0);
+  const audioCacheControllerRef = useRef<AbortController | null>(null);
   const consumedDeepLinkTokensRef = useRef<Set<string>>(new Set());
 
   const playbackManagerRef = useRef<PlaybackManager | null>(null);
@@ -417,6 +418,8 @@ export function App() {
 
       const reqId = ++playbackRequestIdRef.current;
       reportedCompletionKeyRef.current = null;
+      audioCacheControllerRef.current?.abort();
+      audioCacheControllerRef.current = null;
       setCurrentTrack(track);
       setCurrentTime(0);
       setDuration(track.durationSeconds || 0);
@@ -428,19 +431,6 @@ export function App() {
       const afterSnap = manager.getSnapshot();
       if (afterSnap.state === 'playing' && !track.isLocal) {
         pushTrackToHistoryRef.current(track);
-        if (
-          !afterSnap.fromLocalDisk &&
-          afterSnap.modality === 'LICENSED STREAM' &&
-          afterSnap.sourceUrl
-        ) {
-          const proxyUrl = resolveTrackDownloadUrl({
-            externalId: track.externalId,
-            streamUrl: afterSnap.sourceUrl,
-          });
-          if (proxyUrl) {
-            void cacheAudioFromStream(track, proxyUrl).catch(() => {});
-          }
-        }
       } else if (
         (afterSnap.state === 'unavailable' || afterSnap.state === 'error') &&
         afterSnap.errorMessage
@@ -581,7 +571,20 @@ export function App() {
               streamUrl: sourceUrl,
             });
             if (proxyUrl) {
-              void cacheAudioFromStream(track, proxyUrl).catch(() => {});
+              const controller = new AbortController();
+              audioCacheControllerRef.current = controller;
+              void cacheAudioFromStream(track, proxyUrl, controller.signal).then(
+                () => {
+                  if (audioCacheControllerRef.current === controller) {
+                    audioCacheControllerRef.current = null;
+                  }
+                },
+                () => {
+                  if (audioCacheControllerRef.current === controller) {
+                    audioCacheControllerRef.current = null;
+                  }
+                },
+              );
             }
           }
         }
@@ -650,6 +653,8 @@ export function App() {
 
     return () => {
       unsub();
+      audioCacheControllerRef.current?.abort();
+      audioCacheControllerRef.current = null;
       manager.setYouTubeEmbedAdapter(null);
       embedAdapter.dispose();
       manager.dispose();
