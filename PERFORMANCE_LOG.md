@@ -33,6 +33,21 @@ No local app session with an authenticated user and an eligible offline source w
 
 ## Remaining measurements and risks
 
+## Artist profile pending investigation (2026-12-12)
+
+- In the click handler, the album request is dispatched before `getArtistProfile` is awaited. Search separately prefetches the first artist profile when its SSE artist event arrives; that prefetch does not request albums. Frontend logs now distinguish prefetch from page navigation and record album dispatch, HTTP status, payload counts, state counts, and rendered counts.
+- Profile requests now have a 25-second client timeout. Album requests remain independent with a 30-second timeout. Empty results are not retained in the desktop response cache. Search debounce, SSE parsing, search endpoint, and search cache behavior are untouched.
+- Real Radiohead/Beatles/third-artist UI validation is unavailable because the workspace cannot resolve the deployed API host; the current process had no accessible authenticated page session. The user's DevTools byte counts do not reveal profile track counts, so no API-to-state count sequence is claimed here.
+
+## Artist/home regression follow-up (2026-12-12)
+
+- Git comparison showed the previous UI change removed `ArtistSkeletonSections` and seeded `createLoadingArtistProfile` with only tracks matching the current search page. That made a one-result search appear to be the artist's full list during profile loading, and left that one provisional result visible if the profile request failed. Restored the artist-page skeleton and removed search-result seeding from the active profile flow. The complete API profile remains the source of artist tracks; failures clear the provisional profile instead of presenting it as complete.
+- `GET /api/recommendations` is authorization-protected. For logged-out/invalid sessions the home no longer remains in an endless album-loading state; it reports that sign-in is required. For authenticated requests, frontend request IDs guard against stale recommendation responses overwriting newer state.
+- Empty album payloads were cached for five minutes in the desktop and two minutes in the API, so retry could repeatedly return a negative result. Desktop recommendation/artist-album results now rely on request coalescing but don't retain empty payloads; the API retains empty results for 30 seconds and successful results keep the existing longer TTL.
+- Added frontend `Perf.ArtistProfile`, `Perf.ArtistAlbums`, and `Perf.HomeAlbums` counts/status/duration logs and API `Perf.ArtistProfile` / `Perf.HomeAlbums` result counts. Artist names are catalog names; no tokens or account identifiers are logged.
+- Runtime API payload counts and live results for three authenticated artists could not be collected in this environment: API startup requires `Auth:JwtSecret` and an authenticated DB-backed environment. Builds do not establish provider availability or real catalog counts.
+- API profile assembly previously awaited the same full discography resolution that the new route performs, so splitting the HTTP request did not actually free the song response from the album provider queue. It now returns the profile tracks independently; the album endpoint fills the page's album state when ready.
+
 ## Album loading follow-up (2026-12-12)
 
 - Home recommendations no longer turn a rejected request into a silent successful empty result. The home album area now shows loading, empty, or error state with retry, while other home content continues rendering.

@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
+import { buildAlbumsFromCandidates } from '../services/albumCatalog.ts';
 import {
   formatTime,
   getTrackKey,
@@ -37,7 +38,7 @@ export interface CatalogFeedProps {
   trendingTracks: CatalogTrack[];
   recommendationShelves: RecommendationShelf[];
   recommendedAlbums: RecommendedAlbum[];
-  homeAlbumsStatus?: 'loading' | 'success' | 'empty' | 'error';
+  homeAlbumsStatus?: 'loading' | 'success' | 'empty' | 'error' | 'unavailable';
   onRetryHomeAlbums?: () => void;
   searchOverview: CatalogSearchOverview;
   searchTracksLoading?: boolean;
@@ -78,66 +79,6 @@ const SECTION_TABS: SectionTab[] = [
 ];
 
 const HOME_ALBUMS_PER_PAGE = 4;
-
-function buildDiscoveryAlbums(
-  trendingTracks: readonly CatalogTrack[],
-  recommendedAlbums: readonly RecommendedAlbum[],
-  discoveryTracks: readonly CatalogTrack[],
-): RecommendedAlbum[] {
-  const existingAlbumKeys = new Set(
-    recommendedAlbums.map((a) => `${a.title.toLowerCase()}::${a.artist.toLowerCase()}`),
-  );
-
-  const sourceTracks = [
-    ...discoveryTracks,
-    ...trendingTracks.slice().reverse(),
-  ];
-
-  const grouped = new Map<
-    string,
-    { title: string; artist: string; artworkUrl: string; tracks: CatalogTrack[] }
-  >();
-
-  for (const track of sourceTracks) {
-    const cleanArtist = (track.artist || 'Artista').trim();
-    const rawAlbum = (track.album || '').trim();
-    const hasRealAlbum =
-      Boolean(rawAlbum) &&
-      rawAlbum.toLowerCase() !== 'youtube' &&
-      rawAlbum.toLowerCase() !== 'biblioteca local' &&
-      rawAlbum.toLowerCase() !== track.title.trim().toLowerCase();
-
-    if (!hasRealAlbum) continue;
-
-    const key = `${rawAlbum.toLowerCase()}::${cleanArtist.toLowerCase()}`;
-    if (existingAlbumKeys.has(key)) continue;
-
-    const current = grouped.get(key);
-    if (current) {
-      if (!current.tracks.some((t) => getTrackKey(t) === getTrackKey(track))) {
-        current.tracks.push(track);
-      }
-    } else {
-      grouped.set(key, {
-        title: rawAlbum,
-        artist: cleanArtist,
-        artworkUrl: track.artworkUrl || '',
-        tracks: [track],
-      });
-    }
-
-    if (grouped.size >= 12) break;
-  }
-
-  return Array.from(grouped.entries()).map(([key, item], idx) => ({
-    id: `discovery-album-${idx}-${key.replace(/[^a-z0-9]+/g, '-')}`,
-    title: item.title,
-    artist: item.artist,
-    artworkUrl: item.artworkUrl,
-    trackCount: item.tracks.length,
-    tracks: item.tracks,
-  }));
-}
 
 function AlbumGridSkeleton({ count = 4 }: { count?: number }) {
   return (
@@ -256,14 +197,14 @@ export const CatalogFeed = memo(function CatalogFeed({
       Array.isArray(shelfAlbumCandidate.tracks) &&
       shelfAlbumCandidate.tracks.length > 0
     ) {
-      return buildDiscoveryAlbums(
+      return buildAlbumsFromCandidates(
         trendingTracks,
         safeAlbums,
         shelfAlbumCandidate.tracks,
       );
     }
 
-    return buildDiscoveryAlbums(
+    return buildAlbumsFromCandidates(
       trendingTracks,
       safeAlbums,
       discoveryShelf?.tracks ?? [],
@@ -881,11 +822,11 @@ export const CatalogFeed = memo(function CatalogFeed({
               recommendedTotalPages,
               setRecommendedPage,
             )}
-            {safeAlbums.length === 0 && homeAlbumsStatus !== 'success' && (
+              {safeAlbums.length === 0 && homeAlbumsStatus !== 'success' && (
               <section className="rounded-xl border border-white/10 p-5">
                 <h2 className="text-xl font-bold text-white">Álbuns recomendados</h2>
                 <p className="mt-2 text-sm text-zinc-400">
-                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : 'Não foi possível carregar os álbuns recomendados.'}
+                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : homeAlbumsStatus === 'unavailable' ? 'Entre na sua conta para carregar recomendações personalizadas.' : 'Não foi possível carregar os álbuns recomendados.'}
                 </p>
                 {homeAlbumsStatus === 'error' && <FlowButton type="button" className="mt-3" onClick={onRetryHomeAlbums}>Tentar novamente</FlowButton>}
               </section>
@@ -951,7 +892,7 @@ export const CatalogFeed = memo(function CatalogFeed({
               <section className="rounded-xl border border-white/10 p-5">
                 <h2 className="text-xl font-bold text-white">Álbuns recomendados</h2>
                 <p className="mt-2 text-sm text-zinc-400">
-                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : 'Não foi possível carregar os álbuns recomendados.'}
+                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : homeAlbumsStatus === 'unavailable' ? 'Entre na sua conta para carregar recomendações personalizadas.' : 'Não foi possível carregar os álbuns recomendados.'}
                 </p>
                 {homeAlbumsStatus === 'error' && <FlowButton type="button" className="mt-3" onClick={onRetryHomeAlbums}>Tentar novamente</FlowButton>}
               </section>

@@ -66,6 +66,45 @@ function useResponsiveAlbumPageSize(): number {
   return pageSize;
 }
 
+function ArtistSkeletonSections() {
+  return (
+    <div className="space-y-10 bg-canvas p-5 sm:p-8">
+      <section className="space-y-3">
+        <div className="h-6 w-36 animate-pulse rounded bg-surface" />
+        <div className="space-y-2.5">
+          {Array.from({ length: 5 }).map((_, idx) => (
+            <div key={idx} className="flex items-center justify-between gap-3.5 rounded-xl border border-white/6 bg-surface/75 p-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                <div className="h-3.5 w-6 animate-pulse rounded bg-white/10" />
+                <div className="size-11 shrink-0 animate-pulse rounded bg-white/10" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="h-4 w-2/5 animate-pulse rounded bg-white/10" />
+                  <div className="h-3 w-1/4 animate-pulse rounded bg-white/6" />
+                </div>
+              </div>
+              <div className="h-3.5 w-11 animate-pulse rounded bg-white/10" />
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="space-y-4">
+        <div className="h-6 w-32 animate-pulse rounded bg-surface" />
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="space-y-3">
+              <div className="aspect-square w-full animate-pulse rounded-lg border border-white/10 bg-surface" />
+              <div className="space-y-1.5">
+                <div className="h-4 w-3/4 animate-pulse rounded bg-surface" />
+                <div className="h-3 w-1/2 animate-pulse rounded bg-surface" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export const ArtistPage = memo(function ArtistPage({
   profile,
   isLoading = false,
@@ -167,6 +206,17 @@ export const ArtistPage = memo(function ArtistPage({
     const start = activeDiscographyPage * albumsPerPage;
     return uniqueAlbums.slice(start, start + albumsPerPage);
   }, [uniqueAlbums, activeDiscographyPage, albumsPerPage]);
+
+  useEffect(() => {
+    console.info('[Perf.ArtistProfile] rendered', {
+      artist: profile.name,
+      tracks: profile.topTracks.length,
+      singles: profile.singles.length,
+      albums: uniqueAlbums.length,
+      visibleAlbums: visibleAlbums.length,
+      loading: isLoading,
+    });
+  }, [isLoading, profile.name, profile.singles.length, profile.topTracks.length, uniqueAlbums.length, visibleAlbums.length]);
 
   const allArtistTracks = useMemo(
     () => [
@@ -318,6 +368,7 @@ export const ArtistPage = memo(function ArtistPage({
         </div>
       </div>
 
+      {isLoading ? <ArtistSkeletonSections /> : (
       <div className="space-y-10 bg-canvas p-5 sm:p-8">
           {profile.topTracks.length > 0 && (
             <section className="space-y-2.5">
@@ -432,7 +483,9 @@ export const ArtistPage = memo(function ArtistPage({
                         {album.title}
                       </button>
                       <p className="truncate text-xs text-zinc-400">
-                        Álbum · {album.trackCount} faixas
+                        {album.trackCount > 0
+                          ? `Álbum · ${album.trackCount} ${album.trackCount === 1 ? 'faixa' : 'faixas'}`
+                          : 'Álbum'}
                       </p>
                     </div>
                   </div>
@@ -557,12 +610,8 @@ export const ArtistPage = memo(function ArtistPage({
               </div>
             </section>
           )}
-        {isLoading && (
-          <p className="py-2 text-sm text-zinc-400" role="status">
-            Carregando discografia e informações do artista…
-          </p>
-        )}
       </div>
+      )}
     </main>
   );
 });

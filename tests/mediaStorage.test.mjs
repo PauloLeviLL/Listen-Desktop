@@ -9,6 +9,7 @@ const { PlaybackManager } = await import('../src/services/playbackManager.ts');
 const listenApi = await import('../src/services/listenApi.ts');
 const { OfflineDownloadManager } = await import('../src/services/offlineDownloads.ts');
 const { createSearchPerformanceTracker } = await import('../src/services/searchPerformance.ts');
+const { buildAlbumsFromCandidates } = await import('../src/services/albumCatalog.ts');
 
 const track = (id) => ({
   provider: 'youtube',
@@ -663,5 +664,220 @@ test('cancelling an active Tauri download remains cancelled and is not recorded 
   } finally {
     manager.dispose();
     browser.restore();
+  }
+});
+
+test('album tracklist requests use the stable provider id and share an in-flight request', async () => {
+  listenApi.clearApiCache();
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  let resolveFetch;
+  globalThis.fetch = (url, options) => {
+    calls += 1;
+    assert.match(String(url), /\/api\/catalog\/albums\/deezer\/12345\/tracks\?/);
+    assert.equal(options.headers.Authorization, undefined);
+    return new Promise((resolve) => { resolveFetch = resolve; });
+  };
+
+  try {
+    const album = {
+      sourceProvider: 'deezer',
+      sourceAlbumId: '12345',
+      artist: 'Test Artist',
+      title: 'Test Album',
+    };
+    const first = listenApi.getAlbumTracklist(album);
+    const second = listenApi.getAlbumTracklist(album);
+    await Promise.resolve();
+    assert.equal(calls, 1);
+    resolveFetch(new Response(JSON.stringify({ status: 'loaded', expectedTracks: 1, tracks: [track('track-1')] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+    assert.deepEqual(firstResult, secondResult);
+    assert.equal(firstResult.tracks.length, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    listenApi.clearApiCache();
+  }
+});
+
+test('failed album tracklist requests are not cached as successful results', async () => {
+  listenApi.clearApiCache();
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('network unavailable');
+    return new Response(JSON.stringify({ status: 'empty', expectedTracks: 0, tracks: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    const album = {
+      sourceProvider: 'youtube-playlist',
+      sourceAlbumId: 'PL1234567890',
+      artist: 'Test Artist',
+      title: 'Test Album',
+    };
+    await assert.rejects(listenApi.getAlbumTracklist(album), /network unavailable/);
+    const result = await listenApi.getAlbumTracklist(album);
+    assert.equal(result.status, 'empty');
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    listenApi.clearApiCache();
+  }
+});
+
+test('home album cards are built locally from recommendation and trending tracks', () => {
+  const candidate = (id, album, title = `Track ${id}`) => ({
+    provider: 'youtube',
+    externalId: id,
+    title,
+    artist: 'Artist',
+    album,
+    durationSeconds: 180,
+    artworkUrl: `https://covers.test/${album}.jpg`,
+    streamUrl: `https://api.listen.test/api/catalog/stream/${id}`,
+  });
+  const recommendationTracks = [candidate('one', 'Record A'), candidate('two', 'Record A')];
+  const trendingTracks = [candidate('two', 'Record A'), candidate('three', 'Record B')];
+  const albums = buildAlbumsFromCandidates(trendingTracks, [], recommendationTracks);
+
+  assert.deepEqual(albums.map((album) => album.title), ['Record A', 'Record B']);
+  assert.equal(albums[0].tracks.length, 2);
+  assert.equal(albums[1].tracks.length, 1);
+  assert.equal(albums[0].tracksLoaded, true);
+  assert.equal(albums[0].artworkUrl, 'https://covers.test/Record A.jpg');
+});
+
+test('loaded album tracklist is cached while partial and unavailable responses are not cached', async () => {
+  listenApi.clearApiCache();
+  const previousFetch = globalThis.fetch;
+  let calls = 0;
+  let nextPayload = { status: 'partial', expectedTracks: 4, tracks: [track('t1')] };
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify(nextPayload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  try {
+    const album = {
+      sourceProvider: 'deezer',
+      sourceAlbumId: '99999',
+      artist: 'Artist',
+      title: 'Album',
+    };
+    const first = await listenApi.getAlbumTracklist(album);
+    assert.equal(first.status, 'partial');
+    assert.equal(calls, 1);
+
+    nextPayload = { status: 'unavailable', expectedTracks: 4, tracks: [] };
+    const second = await listenApi.getAlbumTracklist(album);
+    assert.equal(second.status, 'unavailable');
+    assert.equal(calls, 2);
+
+    nextPayload = { status: 'loaded', expectedTracks: 1, tracks: [track('t1')] };
+    const third = await listenApi.getAlbumTracklist(album);
+    const fourth = await listenApi.getAlbumTracklist(album);
+    assert.equal(third.status, 'loaded');
+    assert.equal(fourth.status, 'loaded');
+    assert.equal(calls, 3);
+  } finally {
+    globalThis.fetch = previousFetch;
+    listenApi.clearApiCache();
+  }
+});
+
+test('artist albums and recommendations cache non-empty payloads and skip caching empty ones', async () => {
+  listenApi.clearApiCache();
+  const previousFetch = globalThis.fetch;
+  const previousWindow = globalThis.window;
+  globalThis.window = globalThis;
+  let artistCalls = 0;
+  let recsCalls = 0;
+  let returnNonEmptyArtist = false;
+  let returnNonEmptyRecs = false;
+
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    if (target.includes('/api/catalog/artist/')) {
+      artistCalls += 1;
+      const body = returnNonEmptyArtist
+        ? [{ id: 'a1', title: 'Album 1', artist: 'Artist', artworkUrl: '', trackCount: 10, tracks: [], sourceProvider: 'deezer', sourceAlbumId: '1', tracksLoaded: false }]
+        : [];
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    recsCalls += 1;
+    const body = returnNonEmptyRecs
+      ? { shelves: [], albums: [{ id: 'r1', title: 'Rec 1', artist: 'Artist', artworkUrl: '', trackCount: 2, tracks: [track('1'), track('2')], tracksLoaded: true }] }
+      : { shelves: [], albums: [] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  try {
+    assert.equal((await listenApi.getArtistAlbums('Artist')).length, 0);
+    returnNonEmptyArtist = true;
+    assert.equal((await listenApi.getArtistAlbums('Artist')).length, 1);
+    assert.equal((await listenApi.getArtistAlbums('Artist')).length, 1);
+    assert.equal(artistCalls, 2);
+
+    assert.equal((await listenApi.getRecommendations()).albums.length, 0);
+    returnNonEmptyRecs = true;
+    assert.equal((await listenApi.getRecommendations()).albums.length, 1);
+    assert.equal((await listenApi.getRecommendations()).albums.length, 1);
+    assert.equal(recsCalls, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = previousWindow;
+    }
+    listenApi.clearApiCache();
+  }
+});
+
+test('older in-flight forceRefresh response does not overwrite newer response in cache', async () => {
+  listenApi.clearApiCache();
+  const previousFetch = globalThis.fetch;
+  const previousWindow = globalThis.window;
+  globalThis.window = globalThis;
+  const resolvers = [];
+  globalThis.fetch = () => new Promise((resolve) => {
+    resolvers.push(resolve);
+  });
+
+  try {
+    const firstPromise = listenApi.getArtistAlbums('Artist', true);
+    const secondPromise = listenApi.getArtistAlbums('Artist', true);
+    assert.equal(resolvers.length, 2);
+
+    const newerAlbums = [{ id: 'new', title: 'Newer', artist: 'Artist', artworkUrl: '', trackCount: 5, tracks: [] }];
+    const olderAlbums = [{ id: 'old', title: 'Older', artist: 'Artist', artworkUrl: '', trackCount: 5, tracks: [] }];
+
+    resolvers[1](new Response(JSON.stringify(newerAlbums), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    assert.deepEqual((await secondPromise).map((a) => a.id), ['new']);
+
+    resolvers[0](new Response(JSON.stringify(olderAlbums), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    assert.deepEqual((await firstPromise).map((a) => a.id), ['old']);
+
+    const cached = await listenApi.getArtistAlbums('Artist', false);
+    assert.deepEqual(cached.map((a) => a.id), ['new']);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = previousWindow;
+    }
+    listenApi.clearApiCache();
   }
 });

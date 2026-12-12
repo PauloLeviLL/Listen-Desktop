@@ -63,6 +63,15 @@ export interface RecommendedAlbum {
   artworkUrl: string;
   trackCount: number;
   tracks: CatalogTrack[];
+  sourceProvider?: string | null;
+  sourceAlbumId?: string | null;
+  tracksLoaded?: boolean;
+}
+
+export interface AlbumTracklistPayload {
+  status: 'loaded' | 'partial' | 'empty' | 'unavailable';
+  expectedTracks: number;
+  tracks: CatalogTrack[];
 }
 
 export interface RecommendationsPayload {
@@ -163,6 +172,8 @@ interface CacheEntry<T> {
 
 const responseCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+const keyVersions = new Map<string, number>();
+let cacheGeneration = 0;
 const MAX_CACHE_ENTRIES = 160;
 
 function readCache<T>(key: string): T | undefined {
@@ -197,8 +208,10 @@ function invalidateCacheByPrefix(prefix: string): void {
 }
 
 export function clearApiCache(): void {
+  cacheGeneration += 1;
   responseCache.clear();
   inFlightRequests.clear();
+  keyVersions.clear();
 }
 
 async function readJsonSafe<T>(res: Response, fallbackMessage: string): Promise<T> {
@@ -249,7 +262,7 @@ async function readJsonSafe<T>(res: Response, fallbackMessage: string): Promise<
 
 async function cachedSingleFlight<T>(
   key: string,
-  ttlMs: number,
+  ttlMs: number | ((result: T) => number),
   fetcher: () => Promise<T>,
   forceRefresh = false,
 ): Promise<T> {
@@ -258,20 +271,33 @@ async function cachedSingleFlight<T>(
     if (cached !== undefined) {
       return cached;
     }
+
+    const existing = inFlightRequests.get(key);
+    if (existing) {
+      return existing as Promise<T>;
+    }
   }
 
-  const existing = inFlightRequests.get(key);
-  if (existing) {
-    return existing as Promise<T>;
-  }
+  const generation = cacheGeneration;
+  const version = (keyVersions.get(key) ?? 0) + 1;
+  keyVersions.set(key, version);
 
   const promise = fetcher()
     .then((result) => {
-      writeCache(key, result, ttlMs);
+      if (generation === cacheGeneration && keyVersions.get(key) === version) {
+        const resolvedTtl = typeof ttlMs === 'function' ? ttlMs(result) : ttlMs;
+        if (resolvedTtl > 0) {
+          writeCache(key, result, resolvedTtl);
+        } else {
+          responseCache.delete(key);
+        }
+      }
       return result;
     })
     .finally(() => {
-      inFlightRequests.delete(key);
+      if (inFlightRequests.get(key) === promise) {
+        inFlightRequests.delete(key);
+      }
     });
 
   inFlightRequests.set(key, promise);
@@ -722,33 +748,60 @@ export async function getArtistProfile(
   seedTracks: CatalogTrack[] = [],
 ): Promise<ArtistProfile> {
   const normalized = artistName.trim().toLowerCase();
-  const cacheKey = `catalog:artist:${normalized}`;
+  const cacheKey = `catalog:artist:v2:${normalized}`;
   const cached = readCache<ArtistProfile>(cacheKey);
-  if (cached) return cached;
+  if (cached) {
+    console.info('[Perf.ArtistProfile] cache_hit', { artist: artistName, tracks: cached.topTracks.length, albums: cached.albums.length });
+    return cached;
+  }
 
   const existing = inFlightRequests.get(cacheKey);
   if (existing) {
+    console.info('[Perf.ArtistProfile] request_joined_inflight', { artist: artistName });
     return existing as Promise<ArtistProfile>;
   }
 
   const useSeedRequest = seedTracks.length >= 18;
+  const ownController = signal ? null : new AbortController();
+  const requestSignal = signal ?? ownController?.signal;
+  const timeoutId = ownController
+    ? window.setTimeout(() => ownController.abort(), 25_000)
+    : null;
+  console.info('[Perf.ArtistProfile] request_started', { artist: artistName, method: useSeedRequest ? 'POST' : 'GET' });
   const promise = fetch(`${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}`, {
       method: useSeedRequest ? 'POST' : 'GET',
       headers: useSeedRequest
         ? { 'Content-Type': 'application/json', ...authHeaders() }
         : authHeaders(),
       ...(useSeedRequest ? { body: JSON.stringify({ tracks: seedTracks }) } : {}),
-      signal,
+      signal: requestSignal,
     })
     .then(async (res) => {
+      console.info('[Perf.ArtistProfile] response_headers', { artist: artistName, status: res.status });
       const data = await readJsonSafe<ArtistProfile>(
         res,
         'Falha ao carregar página do artista',
       );
       writeCache(cacheKey, data, 10 * 60 * 1000);
+      console.info('[Perf.ArtistProfile] payload_received', {
+        artist: artistName,
+        tracks: data.topTracks?.length ?? 0,
+        singles: data.singles?.length ?? 0,
+        albums: data.albums?.length ?? 0,
+      });
       return data;
     })
+    .catch((error) => {
+      if (ownController?.signal.aborted) {
+        const timeoutError = new Error('Tempo limite ao carregar o perfil do artista');
+        timeoutError.name = 'TimeoutError';
+        console.warn('[Perf.ArtistProfile] request_timeout', { artist: artistName, timeoutMs: 25_000 });
+        throw timeoutError;
+      }
+      throw error;
+    })
     .finally(() => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
       inFlightRequests.delete(cacheKey);
     });
 
@@ -758,10 +811,12 @@ export async function getArtistProfile(
 
 export async function getArtistAlbums(artistName: string, forceRefresh = false): Promise<RecommendedAlbum[]> {
   const normalized = artistName.trim().toLowerCase();
+  const startedAt = performance.now();
   return cachedSingleFlight(
-    `catalog:artist-albums:${normalized}`,
-    5 * 60 * 1000,
+    `catalog:artist-albums:v2:${normalized}`,
+    (albums) => (albums.length > 0 ? 5 * 60 * 1000 : 0),
     async () => {
+      console.info('[Perf.ArtistAlbums] request_started', { artist: artistName });
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 30_000);
       let res: Response;
@@ -780,16 +835,56 @@ export async function getArtistAlbums(artistName: string, forceRefresh = false):
       } finally {
         window.clearTimeout(timeout);
       }
+      console.info('[Perf.ArtistAlbums] response_received', {
+        artist: artistName,
+        status: res.status,
+        durationMs: performance.now() - startedAt,
+      });
       const data = await readJsonSafe<RecommendedAlbum[]>(res, 'Falha ao carregar discografia');
+      console.info('[Perf.ArtistAlbums] payload_received', {
+        artist: artistName,
+        albums: Array.isArray(data) ? data.length : 0,
+        tracks: Array.isArray(data) ? data.reduce((total, album) => total + (album.tracks?.length ?? 0), 0) : 0,
+      });
       return Array.isArray(data) ? data : [];
     },
     forceRefresh,
   );
 }
 
+export async function getAlbumTracklist(
+  album: Pick<RecommendedAlbum, 'sourceProvider' | 'sourceAlbumId' | 'artist' | 'title'>,
+  signal?: AbortSignal,
+): Promise<AlbumTracklistPayload> {
+  const provider = album.sourceProvider?.trim();
+  const sourceAlbumId = album.sourceAlbumId?.trim();
+  if (!provider || !sourceAlbumId) {
+    throw new Error('Este álbum não possui um identificador de tracklist disponível.');
+  }
+
+  const key = `catalog:album-tracklist:v1:${provider}:${sourceAlbumId}`;
+  return cachedSingleFlight(
+    key,
+    (payload) => (payload.status === 'loaded' && payload.tracks.length > 0 ? 10 * 60 * 1000 : 0),
+    async () => {
+      const params = new URLSearchParams({ artist: album.artist, album: album.title });
+      const response = await fetch(
+        `${API_BASE_URL}/api/catalog/albums/${encodeURIComponent(provider)}/${encodeURIComponent(sourceAlbumId)}/tracks?${params}`,
+        { headers: authHeaders(), signal },
+      );
+      const payload = await readJsonSafe<AlbumTracklistPayload>(response, 'Falha ao carregar faixas do álbum');
+      if (!payload || !Array.isArray(payload.tracks)) {
+        throw new Error('A API retornou uma tracklist inválida.');
+      }
+      return payload;
+    },
+  );
+}
+
 export function prefetchArtistProfile(artistName: string): void {
   const clean = artistName.trim();
   if (!clean || clean === 'Arquivo Local') return;
+  console.info('[Perf.ArtistProfile] prefetch_started', { artist: clean });
   void getArtistProfile(clean).catch(() => {});
 }
 
@@ -1033,17 +1128,25 @@ export async function reorderPlaylistTracks(
 export async function getRecommendations(
   forceRefresh = false,
 ): Promise<RecommendationsPayload> {
+  const startedAt = performance.now();
   return cachedSingleFlight(
     'recs:payload',
-    5 * 60 * 1000,
+    (payload) => (payload.albums.length > 0 ? 5 * 60 * 1000 : 0),
     async () => {
       const res = await fetch(`${API_BASE_URL}/api/recommendations`, {
         headers: authHeaders(),
       });
+      console.info('[Perf.HomeAlbums] response_received', { status: res.status, durationMs: performance.now() - startedAt });
       const data = await readJsonSafe<RecommendationsPayload>(
         res,
         'Falha ao carregar recomendações',
       );
+      console.info('[Perf.HomeAlbums] payload_received', {
+        requested: 12,
+        received: Array.isArray(data?.albums) ? data.albums.length : 0,
+        valid: Array.isArray(data?.albums) ? data.albums.filter((album) => album?.tracks?.length > 0).length : 0,
+        durationMs: performance.now() - startedAt,
+      });
       return {
         shelves: Array.isArray(data?.shelves) ? data.shelves : [],
         albums: Array.isArray(data?.albums) ? data.albums : [],

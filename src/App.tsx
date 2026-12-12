@@ -28,6 +28,7 @@ import {
   formatTime,
   getArtistProfile,
   getArtistAlbums,
+  getAlbumTracklist,
   getCurrentUser,
   getLikedTracks,
   getPlaybackHistory,
@@ -95,13 +96,13 @@ const EMPTY_OVERVIEW: CatalogSearchOverview = {
   tracks: [],
 };
 
-function createLoadingArtistProfile(name: string, avatarUrl = '', topTracks: CatalogTrack[] = []): ArtistProfile {
+function createLoadingArtistProfile(name: string, avatarUrl = ''): ArtistProfile {
   return {
     name,
     subtitle: 'Artista',
     bannerUrl: '',
     avatarUrl,
-    topTracks,
+    topTracks: [],
     albums: [],
     singles: [],
     libraryTracks: [],
@@ -119,6 +120,10 @@ export function App() {
   const albumOpenStartAtRef = useRef<number | null>(null);
   const playlistOpenStartAtRef = useRef<number | null>(null);
   const artistRequestIdRef = useRef(0);
+  const albumTracklistRequestIdRef = useRef(0);
+  const albumTracklistControllerRef = useRef<AbortController | null>(null);
+  const artistRequestStartedAtRef = useRef(0);
+  const homeAlbumsRequestIdRef = useRef(0);
   const playbackRequestIdRef = useRef(0);
   const audioCacheControllerRef = useRef<AbortController | null>(null);
   const consumedDeepLinkTokensRef = useRef<Set<string>>(new Set());
@@ -150,8 +155,9 @@ export function App() {
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
   const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
-  const [homeAlbumsStatus, setHomeAlbumsStatus] = useState<'loading' | 'success' | 'empty' | 'error'>('loading');
+  const [homeAlbumsStatus, setHomeAlbumsStatus] = useState<'loading' | 'success' | 'empty' | 'error' | 'unavailable'>('loading');
   const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
+  const [albumTracklistStatus, setAlbumTracklistStatus] = useState<'idle' | 'loading' | 'loaded' | 'partial' | 'empty' | 'unavailable' | 'error' | 'timeout'>('idle');
   const [activeArtist, setActiveArtist] = useState<ArtistProfile | null>(null);
   const [isArtistLoading, setIsArtistLoading] = useState(false);
   const [artistAlbumsStatus, setArtistAlbumsStatus] = useState<'loading' | 'success' | 'empty' | 'error' | 'timeout'>('success');
@@ -230,6 +236,13 @@ export function App() {
     if (!activeAlbum || albumOpenStartAtRef.current === null) return;
     recordPerformance('album_open_to_commit', performance.now() - albumOpenStartAtRef.current, { tracks: activeAlbum.tracks.length });
     albumOpenStartAtRef.current = null;
+  }, [activeAlbum]);
+
+  useEffect(() => {
+    if (activeAlbum !== null || !albumTracklistControllerRef.current) return;
+    albumTracklistRequestIdRef.current += 1;
+    albumTracklistControllerRef.current.abort();
+    albumTracklistControllerRef.current = null;
   }, [activeAlbum]);
 
   useEffect(() => {
@@ -742,6 +755,8 @@ export function App() {
   }, []);
 
   const syncUserLibrary = useCallback(async (forceRefresh = false) => {
+    const homeRequestId = ++homeAlbumsRequestIdRef.current;
+    const startedAt = performance.now();
     setHomeAlbumsStatus('loading');
     const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
       getLikedTracks(forceRefresh),
@@ -757,9 +772,19 @@ export function App() {
     setLikedIds(new Set(likesData.map((item) => item.externalId)));
     setPlaylists(playlistsData);
     setHistoryTracks(historyData);
-    setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
-    setRecommendedAlbums(Array.isArray(recsData?.albums) ? recsData.albums : []);
-    setHomeAlbumsStatus(!recsData ? 'error' : (recsData.albums.length > 0 ? 'success' : 'empty'));
+    if (homeRequestId === homeAlbumsRequestIdRef.current) {
+      const receivedAlbums = Array.isArray(recsData?.albums) ? recsData.albums : [];
+      const validAlbums = receivedAlbums.filter((album) => album?.tracks?.length > 0);
+      setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
+      setRecommendedAlbums(receivedAlbums);
+      setHomeAlbumsStatus(!recsData ? 'error' : (receivedAlbums.length > 0 ? 'success' : 'empty'));
+      console.info('[Perf.HomeAlbums] state_committed', {
+        requested: 12,
+        received: receivedAlbums.length,
+        valid: validAlbums.length,
+        durationMs: performance.now() - startedAt,
+      });
+    }
 
     if (sessionData) {
       if (sessionData.queue.length > 0) {
@@ -780,12 +805,18 @@ export function App() {
   }, []);
 
   const handleRetryHomeAlbums = useCallback(() => {
+    const homeRequestId = ++homeAlbumsRequestIdRef.current;
     setHomeAlbumsStatus('loading');
     void getRecommendations(true).then((data) => {
+      if (homeRequestId !== homeAlbumsRequestIdRef.current) return;
       setRecommendationShelves(data.shelves);
       setRecommendedAlbums(data.albums);
       setHomeAlbumsStatus(data.albums.length ? 'success' : 'empty');
-    }).catch(() => setHomeAlbumsStatus('error'));
+      console.info('[Perf.HomeAlbums] retry_state_committed', { requested: 12, received: data.albums.length });
+    }).catch((err) => {
+      console.warn('[Perf.HomeAlbums] retry_failed', { errorType: err instanceof Error ? err.name : 'UnknownError' });
+      if (homeRequestId === homeAlbumsRequestIdRef.current) setHomeAlbumsStatus('error');
+    });
   }, []);
 
   useEffect(() => {
@@ -829,13 +860,16 @@ export function App() {
               setHistoryTracks([]);
               setRecommendationShelves([]);
               setRecommendedAlbums([]);
+              setHomeAlbumsStatus('unavailable');
               setActiveAlbum(null);
               setActiveArtist(null);
               setIsArtistLoading(false);
               setActivePlaylist(null);
               setCreatingPlaylistPage(false);
             })
-        : Promise.resolve();
+        : Promise.resolve().then(() => {
+            if (active) setHomeAlbumsStatus('unavailable');
+          });
 
       await trendingPromise;
       if (active) {
@@ -1035,6 +1069,9 @@ export function App() {
     (album: RecommendedAlbum, autoplayFirst = false) => {
       albumOpenStartAtRef.current = performance.now();
       const albumTracks = Array.isArray(album.tracks) ? album.tracks : [];
+      albumTracklistControllerRef.current?.abort();
+      albumTracklistControllerRef.current = null;
+      const requestId = ++albumTracklistRequestIdRef.current;
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
       setActiveArtist(null);
@@ -1044,30 +1081,93 @@ export function App() {
       setSearchOverview(EMPTY_OVERVIEW);
       setActiveAlbum({
         ...album,
-        trackCount: albumTracks.length,
+        trackCount: album.trackCount || albumTracks.length,
         tracks: albumTracks,
       });
 
       if (autoplayFirst && albumTracks.length > 0) {
         void playTrackItem(albumTracks[0], albumTracks);
-      } else if (albumTracks.length === 0) {
+      }
+
+      const needsTracklist = albumTracks.length === 0
+        && album.tracksLoaded === false
+        && Boolean(album.sourceProvider && album.sourceAlbumId);
+      if (needsTracklist) {
+        const controller = new AbortController();
+        albumTracklistControllerRef.current = controller;
+        setAlbumTracklistStatus('loading');
+        const timeout = window.setTimeout(() => controller.abort(), 28_000);
+        console.info('[Perf.AlbumTracklist] request_started', { albumId: album.id, provider: album.sourceProvider });
+        void getAlbumTracklist(album, controller.signal)
+          .then((payload) => {
+            if (requestId !== albumTracklistRequestIdRef.current || controller.signal.aborted) return;
+            const rawTracks = Array.isArray(payload.tracks) ? payload.tracks : [];
+            const tracks = rawTracks.map((track) => ({
+              ...track,
+              artist: track.artist || album.artist,
+              album: track.album || album.title,
+              artworkUrl: track.artworkUrl || album.artworkUrl,
+            }));
+            console.info('[Perf.AlbumTracklist] response_received', {
+              albumId: album.id,
+              status: payload.status,
+              tracks: tracks.length,
+              expectedTracks: payload.expectedTracks,
+            });
+            setActiveAlbum((current) => current?.id === album.id
+              ? {
+                  ...current,
+                  artworkUrl: current.artworkUrl || tracks[0]?.artworkUrl || '',
+                  tracks,
+                  trackCount: payload.expectedTracks || tracks.length || current.trackCount,
+                  tracksLoaded: payload.status === 'loaded' || payload.status === 'empty',
+                }
+              : current);
+            setAlbumTracklistStatus(payload.status);
+            if (autoplayFirst && tracks.length > 0) void playTrackItem(tracks[0], tracks);
+          })
+          .catch((error: unknown) => {
+            if (requestId !== albumTracklistRequestIdRef.current) return;
+            const isTimeout = controller.signal.aborted;
+            console.warn('[Perf.AlbumTracklist] request_failed', {
+              albumId: album.id,
+              errorType: error instanceof Error ? error.name : 'UnknownError',
+              timeout: isTimeout,
+            });
+            setAlbumTracklistStatus(isTimeout ? 'timeout' : 'error');
+          })
+          .finally(() => {
+            window.clearTimeout(timeout);
+            if (albumTracklistControllerRef.current === controller) albumTracklistControllerRef.current = null;
+          });
+      } else if (albumTracks.length === 0 && album.tracksLoaded !== false) {
+        setAlbumTracklistStatus('empty');
         notify('Este álbum não possui faixas carregadas');
+      } else if (albumTracks.length > 0) {
+        setAlbumTracklistStatus('loaded');
+      } else {
+        setAlbumTracklistStatus('error');
       }
     },
     [notify, playTrackItem],
   );
+
+  const handleRetryAlbumTracklist = useCallback(() => {
+    if (!activeAlbum) return;
+    handleOpenAlbum({ ...activeAlbum, tracks: [], tracksLoaded: false }, false);
+  }, [activeAlbum, handleOpenAlbum]);
 
   const handleOpenArtist = useCallback(
     async (artistName: string) => {
       const clean = artistName.trim();
       if (!clean || clean === 'Arquivo Local') return;
 
+      albumTracklistControllerRef.current?.abort();
+      albumTracklistControllerRef.current = null;
+      albumTracklistRequestIdRef.current += 1;
       const requestId = ++artistRequestIdRef.current;
       const matchedArtistCard = searchOverview.artists.find(
         (a) => a.name.toLowerCase() === clean.toLowerCase(),
-      );
-      const seedTracks = searchOverview.tracks.filter(
-        (track) => track.artist.trim().toLowerCase() === clean.toLowerCase(),
       );
 
       setError(null);
@@ -1076,9 +1176,12 @@ export function App() {
       setCreatingPlaylistPage(false);
       setSearchQuery('');
       setSearchOverview(EMPTY_OVERVIEW);
-      setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? '', seedTracks));
+      setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? ''));
       setIsArtistLoading(true);
+      artistRequestStartedAtRef.current = performance.now();
+      console.info('[Perf.ArtistProfile] request_started', { artist: clean, requestId });
       setArtistAlbumsStatus('loading');
+      console.info('[Perf.ArtistAlbums] request_dispatched', { artist: clean, requestId });
       void getArtistAlbums(clean, artistAlbumsRetry > 0)
         .then((albums) => {
           if (requestId !== artistRequestIdRef.current) return;
@@ -1089,17 +1192,34 @@ export function App() {
         })
         .catch((err) => {
           if (requestId !== artistRequestIdRef.current) return;
+          console.warn('[Perf.ArtistAlbums] request_failed', {
+            artist: clean,
+            errorType: err instanceof Error ? err.name : 'UnknownError',
+          });
           setArtistAlbumsStatus(err instanceof DOMException && err.name === 'TimeoutError' ? 'timeout' : 'error');
         });
 
       try {
-        const profile = await getArtistProfile(clean, undefined, seedTracks);
+        const profile = await getArtistProfile(clean);
         if (requestId !== artistRequestIdRef.current) return;
+        console.info('[Perf.ArtistProfile] response_received', {
+          artist: clean,
+          tracks: profile.topTracks.length,
+          singles: profile.singles.length,
+          albums: profile.albums.length,
+          durationMs: performance.now() - artistRequestStartedAtRef.current,
+        });
         setActiveArtist((previous) => previous?.name.toLowerCase() === clean.toLowerCase()
           ? { ...profile, albums: previous.albums }
           : profile);
       } catch (err) {
         if (requestId !== artistRequestIdRef.current) return;
+        console.warn('[Perf.ArtistProfile] request_failed', {
+          artist: clean,
+          errorType: err instanceof Error ? err.name : 'UnknownError',
+          durationMs: performance.now() - artistRequestStartedAtRef.current,
+        });
+        setActiveArtist(null);
         setError(err instanceof Error ? err.message : 'Erro ao abrir página do artista');
       } finally {
         if (requestId === artistRequestIdRef.current) {
@@ -1107,7 +1227,7 @@ export function App() {
         }
       }
     },
-    [artistAlbumsRetry, searchOverview.artists, searchOverview.tracks],
+    [artistAlbumsRetry, searchOverview.artists],
   );
 
   const handleRetryArtistAlbums = useCallback(() => {
@@ -1124,6 +1244,19 @@ export function App() {
       .catch(() => {
         if (requestId === artistRequestIdRef.current) setArtistAlbumsStatus('error');
       });
+  }, [activeArtist]);
+
+  useEffect(() => {
+    if (!activeArtist) return;
+    console.info('[Perf.ArtistProfile] state_committed', {
+      artist: activeArtist.name,
+      tracks: activeArtist.topTracks.length,
+      singles: activeArtist.singles.length,
+      albums: activeArtist.albums.length,
+      durationMs: artistRequestStartedAtRef.current
+        ? performance.now() - artistRequestStartedAtRef.current
+        : undefined,
+    });
   }, [activeArtist]);
 
   const handleShufflePlay = useCallback(
@@ -1413,6 +1546,7 @@ export function App() {
     setHistoryTracks([]);
     setRecommendationShelves([]);
     setRecommendedAlbums([]);
+    setHomeAlbumsStatus('unavailable');
     setActiveAlbum(null);
     setActiveArtist(null);
     setIsArtistLoading(false);
@@ -1844,8 +1978,11 @@ export function App() {
                         {activeAlbum.artist}
                       </button>
                       {' · '}
-                      {activeAlbum.tracks.length}{' '}
-                      {activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}
+                      {activeAlbum.tracks.length > 0
+                        ? `${activeAlbum.tracks.length} ${activeAlbum.tracks.length === 1 ? 'faixa' : 'faixas'}`
+                        : activeAlbum.trackCount > 0
+                          ? `${activeAlbum.trackCount} faixas${albumTracklistStatus === 'loading' ? ' · carregando' : ''}`
+                          : albumTracklistStatus === 'loading' ? 'carregando faixas' : 'tracklist indisponível'}
                       {activeAlbumCollection && activeAlbumSummary
                         ? ` · ${activeAlbumSummary.label}`
                         : ''}
@@ -1912,10 +2049,33 @@ export function App() {
               </div>
 
               {activeAlbum.tracks.length === 0 ? (
-                <p className="py-12 text-center text-sm text-pale-slate">
-                  Nenhuma faixa encontrada neste álbum.
-                </p>
+                <div className="flex flex-col items-center gap-3 py-12 text-center text-sm text-pale-slate">
+                  {albumTracklistStatus === 'loading' ? (
+                    <p role="status">Carregando faixas do álbum…</p>
+                  ) : albumTracklistStatus === 'error' || albumTracklistStatus === 'timeout' ? (
+                    <>
+                      <p>{albumTracklistStatus === 'timeout' ? 'A tracklist demorou demais para responder.' : 'Não foi possível carregar a tracklist.'}</p>
+                      <FlowButton type="button" onClick={handleRetryAlbumTracklist}>Tentar novamente</FlowButton>
+                    </>
+                  ) : albumTracklistStatus === 'unavailable' ? (
+                    <>
+                      <p>O provedor não disponibilizou faixas reproduzíveis para este álbum.</p>
+                      <FlowButton type="button" onClick={handleRetryAlbumTracklist}>Tentar novamente</FlowButton>
+                    </>
+                  ) : albumTracklistStatus === 'empty' ? (
+                    <p>Este álbum não possui faixas confirmadas pelo provedor.</p>
+                  ) : (
+                    <p>As faixas deste álbum ainda não foram carregadas.</p>
+                  )}
+                </div>
               ) : (
+                <>
+                {albumTracklistStatus === 'partial' && (
+                  <p className="mt-4 text-sm text-amber-200" role="status">
+                    {activeAlbum.tracks.length} de {activeAlbum.trackCount} faixas foram carregadas; a tracklist está incompleta.
+                    <button type="button" className="ml-2 underline" onClick={handleRetryAlbumTracklist}>Tentar novamente</button>
+                  </p>
+                )}
                 <div className="mt-4 space-y-1.5">
                   {activeAlbum.tracks.map((track, idx) => {
                     const key = getTrackKey(track);
@@ -1984,6 +2144,7 @@ export function App() {
                     );
                   })}
                 </div>
+                </>
               )}
             </main>
           ) : activeArtist ? (
