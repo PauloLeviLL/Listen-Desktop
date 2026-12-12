@@ -10,6 +10,7 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import {
@@ -447,6 +448,17 @@ export const CatalogFeed = memo(function CatalogFeed({
     }
 
     if (entry?.status === 'error' || entry?.status === 'cancelled') {
+      if (entry.status === 'error' && entry.errorKind === 'unsupported') {
+        return (
+          <span
+            title={entry.errorMessage || 'Esta fonte não permite reprodução offline.'}
+            className="inline-flex size-8 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-200"
+          >
+            <X className="size-4" />
+          </span>
+        );
+      }
+
       return (
         <IconButton
           label={entry.status === 'error' ? 'Falhou · Tentar novamente' : 'Cancelado · Baixar novamente'}

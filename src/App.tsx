@@ -80,6 +80,7 @@ import {
   type PlaybackModality,
 } from './services/playbackManager';
 import { setSavedPlaylistCover } from './services/playlistCoverStorage';
+import { getAppElapsedMs, recordPerformance, setPlaybackMetricsActive } from './services/performanceMetrics';
 import {
   extractYouTubeVideoId,
   ListenYouTubeEmbedAdapter,
@@ -111,6 +112,9 @@ export function App() {
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
   const reportedCompletionKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef(0);
+  const playbackStartAtRef = useRef<number | null>(null);
+  const albumOpenStartAtRef = useRef<number | null>(null);
+  const playlistOpenStartAtRef = useRef<number | null>(null);
   const artistRequestIdRef = useRef(0);
   const playbackRequestIdRef = useRef(0);
   const audioCacheControllerRef = useRef<AbortController | null>(null);
@@ -180,13 +184,44 @@ export function App() {
   const [muted, setMuted] = useState(false);
 
   const [section, setSection] = useState<SectionTab>('Tudo');
+  const previousSectionRef = useRef(section);
+  const sectionChangeAtRef = useRef<number | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [sidebarFilter, setSidebarFilter] = useState<SidebarFilter | null>(null);
   const [panel, setPanel] = useState<PanelTab | null>('nowPlaying');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (previousSectionRef.current !== section) {
+      recordPerformance('page_section_commit', sectionChangeAtRef.current === null ? 0 : performance.now() - sectionChangeAtRef.current, {
+        from: previousSectionRef.current,
+        to: section,
+      });
+      previousSectionRef.current = section;
+      sectionChangeAtRef.current = null;
+    }
+  }, [section]);
+
+  useEffect(() => {
+    if (!activeAlbum || albumOpenStartAtRef.current === null) return;
+    recordPerformance('album_open_to_commit', performance.now() - albumOpenStartAtRef.current, { tracks: activeAlbum.tracks.length });
+    albumOpenStartAtRef.current = null;
+  }, [activeAlbum]);
+
+  useEffect(() => {
+    if (!activePlaylist || playlistOpenStartAtRef.current === null) return;
+    recordPerformance('playlist_open_to_commit', performance.now() - playlistOpenStartAtRef.current, { tracks: activePlaylist.tracks.length });
+    playlistOpenStartAtRef.current = null;
+  }, [activePlaylist]);
+
+  const handleSectionChange = useCallback((next: SectionTab) => {
+    sectionChangeAtRef.current = performance.now();
+    setSection(next);
+  }, []);
 
   useEffect(() => {
     queueRef.current = queue;
@@ -417,6 +452,8 @@ export function App() {
       }
 
       const reqId = ++playbackRequestIdRef.current;
+      const playbackRequestedAt = performance.now();
+      playbackStartAtRef.current = playbackRequestedAt;
       reportedCompletionKeyRef.current = null;
       audioCacheControllerRef.current?.abort();
       audioCacheControllerRef.current = null;
@@ -426,6 +463,11 @@ export function App() {
       setError(null);
 
       await manager.playTrack(track);
+      recordPerformance('playback_request_to_ready', performance.now() - playbackRequestedAt, {
+        state: manager.getSnapshot().state,
+        local: track.isLocal ?? false,
+      });
+      playbackStartAtRef.current = null;
       if (reqId !== playbackRequestIdRef.current) return;
 
       const afterSnap = manager.getSnapshot();
@@ -560,6 +602,14 @@ export function App() {
         }
       },
       onPlay: (track, modality, fromLocalDisk) => {
+        if (playbackStartAtRef.current !== null) {
+          recordPerformance('playback_request_to_play', performance.now() - playbackStartAtRef.current, {
+            modality,
+            local: fromLocalDisk,
+          });
+          playbackStartAtRef.current = null;
+        }
+        setPlaybackMetricsActive(true);
         setError(null);
         setIsPlaying(true);
         if (!track.isLocal) {
@@ -590,17 +640,21 @@ export function App() {
         }
       },
       onPause: (pos) => {
+        setPlaybackMetricsActive(false);
         setIsPlaying(false);
         persistSessionNowRef.current(pos);
       },
       onEnded: () => {
+        setPlaybackMetricsActive(false);
         handleNextRef.current(true);
       },
       onError: (msg) => {
+        setPlaybackMetricsActive(false);
         setIsPlaying(false);
         setError(msg);
       },
       onUnavailable: (msg) => {
+        setPlaybackMetricsActive(false);
         setIsPlaying(false);
         setError(msg);
       },
@@ -705,8 +759,10 @@ export function App() {
     let active = true;
 
     async function loadInitial() {
-      setIsLoading(true);
+      setIsInitialLoading(true);
       setError(null);
+      const startedAt = performance.now();
+      recordPerformance('app_first_effect', getAppElapsedMs());
 
       const token = getStoredToken();
 
@@ -715,10 +771,12 @@ export function App() {
           if (!active) return;
           setTrendingTracks(trendingData);
           setQueue((prev) => (prev.length === 0 ? trendingData : prev));
+          recordPerformance('home_data_ready', performance.now() - startedAt, { items: trendingData.length });
         })
         .catch((err) => {
           if (!active) return;
           setError(err instanceof Error ? err.message : 'Erro ao conectar na API');
+          recordPerformance('home_data_error', performance.now() - startedAt);
         });
 
       const userPromise = token
@@ -746,8 +804,14 @@ export function App() {
             })
         : Promise.resolve();
 
-      await Promise.all([trendingPromise, userPromise]);
-      if (active) setIsLoading(false);
+      await trendingPromise;
+      if (active) {
+        setIsInitialLoading(false);
+        recordPerformance('home_usable', performance.now() - startedAt);
+      }
+      const hydrationStartedAt = performance.now();
+      await userPromise;
+      if (active) recordPerformance('secondary_hydration_complete', performance.now() - hydrationStartedAt);
     }
 
     void loadInitial();
@@ -762,6 +826,13 @@ export function App() {
 
     const controller = new AbortController();
     const requestId = ++searchRequestIdRef.current;
+    const searchStartedAt = performance.now();
+    let firstResponseRecorded = false;
+    const recordFirstSearchResponse = (kind: string) => {
+      if (firstResponseRecorded) return;
+      firstResponseRecorded = true;
+      recordPerformance('search_first_response', performance.now() - searchStartedAt, { kind });
+    };
 
     const timeoutId = window.setTimeout(async () => {
       if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
@@ -786,20 +857,24 @@ export function App() {
             onTracks: (tracks) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
+              recordFirstSearchResponse('tracks');
               setSearchOverview((prev) => ({ ...prev, query: trimmed, tracks }));
               setSearchTracksLoading(false);
             },
             onAlbums: (albums) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
+              recordFirstSearchResponse('albums');
               setSearchOverview((prev) => ({ ...prev, query: trimmed, albums }));
               setSearchAlbumsLoading(false);
             },
             onArtists: (artists) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
+              recordFirstSearchResponse('artists');
               setSearchOverview((prev) => ({ ...prev, query: trimmed, artists }));
               setSearchArtistsLoading(false);
+              recordPerformance('search_complete', performance.now() - searchStartedAt);
               if (artists[0]?.name) {
                 prefetchArtistProfile(artists[0].name);
               }
@@ -915,6 +990,7 @@ export function App() {
 
   const handleOpenAlbum = useCallback(
     (album: RecommendedAlbum, autoplayFirst = false) => {
+      albumOpenStartAtRef.current = performance.now();
       const albumTracks = Array.isArray(album.tracks) ? album.tracks : [];
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
@@ -1401,6 +1477,7 @@ export function App() {
         return;
       }
       setIsLoading(true);
+      playlistOpenStartAtRef.current = performance.now();
       setError(null);
       artistRequestIdRef.current += 1;
       setIsArtistLoading(false);
@@ -1632,7 +1709,7 @@ export function App() {
             setActivePlaylist(null);
             setCreatingPlaylistPage(false);
             setIsLoading(false);
-            setSection('Tudo');
+            handleSectionChange('Tudo');
           }}
           onOpenLikes={() => {
             artistRequestIdRef.current += 1;
@@ -1641,7 +1718,7 @@ export function App() {
             setActiveArtist(null);
             setActivePlaylist(null);
             setCreatingPlaylistPage(false);
-            setSection('Curtidas');
+            handleSectionChange('Curtidas');
           }}
           onOpenHistory={() => {
             artistRequestIdRef.current += 1;
@@ -1650,7 +1727,7 @@ export function App() {
             setActiveArtist(null);
             setActivePlaylist(null);
             setCreatingPlaylistPage(false);
-            setSection('Histórico');
+            handleSectionChange('Histórico');
           }}
           onToggleLibrary={() => setLibraryOpen((prev) => !prev)}
           onOpenAuth={() => setAuthModalOpen(true)}
@@ -1912,10 +1989,10 @@ export function App() {
                   downloadedRecords={offlineSnapshot.downloadedRecords}
                   currentTrackKey={currentKey}
                   isPlaying={isPlaying}
-                  isLoading={isLoading}
+                  isLoading={isLoading || isInitialLoading}
                   error={error}
                   likedIds={likedIds}
-                  onSelectSection={setSection}
+                  onSelectSection={handleSectionChange}
                   onPlayTrack={(track, list) => void playTrackItem(track, list)}
                   onDownloadTrack={handleDownloadTrack}
                   onDownloadAlbum={handleDownloadAlbum}
@@ -1959,7 +2036,7 @@ export function App() {
               setActiveArtist(null);
               setActivePlaylist(null);
               setCreatingPlaylistPage(false);
-              setSection('Curtidas');
+              handleSectionChange('Curtidas');
             }}
             onSelectPlaylist={(id) => void handleSelectPlaylist(id)}
             onOpenCreatePlaylistPage={handleOpenCreatePlaylistPage}

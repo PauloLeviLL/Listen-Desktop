@@ -501,7 +501,17 @@ export async function downloadTrackToDevice(
       },
     });
 
-    if (!record || record.validated === false || record.sizeBytes < 1024) {
+    if (
+      !record ||
+      record.validated !== true ||
+      !Number.isSafeInteger(record.sizeBytes) ||
+      record.sizeBytes < 1024 ||
+      record.key !== getTrackKey(track) ||
+      record.provider !== track.provider ||
+      record.externalId !== track.externalId ||
+      !record.fileName?.trim() ||
+      !record.localPath?.trim()
+    ) {
       throw new Error('Arquivo de áudio inválido ou incompleto.');
     }
 

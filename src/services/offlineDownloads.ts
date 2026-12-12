@@ -1,7 +1,6 @@
 import {
   checkRemoteTrackAvailability,
   getTrackKey,
-  resolveTrackPlayback,
   type CatalogTrack,
   type PlaylistDetail,
   type RecommendedAlbum,
@@ -25,6 +24,8 @@ export type TrackDownloadStatus =
   | 'error'
   | 'cancelled';
 
+export type DownloadErrorKind = 'unsupported' | 'technical';
+
 export type CollectionKind = 'album' | 'playlist';
 
 export type CollectionAggregateStatus =
@@ -44,6 +45,7 @@ export interface TrackDownloadEntry {
   bytesReceived: number;
   totalBytes: number | null;
   errorMessage: string | null;
+  errorKind?: DownloadErrorKind | null;
   record: DownloadedTrackRecord | null;
   updatedAt: number;
 }
@@ -171,6 +173,24 @@ export class OfflineDownloadManager {
   private unlistenTauriEvent: (() => void) | null = null;
   private initialized = false;
   private persistTimer: number | null = null;
+
+  private markTrackUnsupported(key: string, downloadId: string, message: string): void {
+    const currentEntry = this.trackEntries.get(key);
+    if (!currentEntry || currentEntry.downloadId !== downloadId || currentEntry.status === 'cancelled') {
+      return;
+    }
+    this.trackEntries.set(key, {
+      ...currentEntry,
+      status: 'error',
+      percent: null,
+      errorMessage: message,
+      errorKind: 'unsupported',
+      record: null,
+      updatedAt: Date.now(),
+    });
+    this.emitChange();
+    this.schedulePersist();
+  }
 
   public subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -702,38 +722,28 @@ export class OfflineDownloadManager {
     signal: AbortSignal,
   ): Promise<void> {
     try {
-      const availability = await checkRemoteTrackAvailability(track, signal).catch(
-        () => null,
-      );
+      const availability = await checkRemoteTrackAvailability(track, signal);
       if (signal.aborted) return;
 
-      if (availability && availability.modality !== 'LICENSED STREAM') {
-        const resolution = await resolveTrackPlayback(track, signal).catch(() => null);
-        if (signal.aborted) return;
-
-        if (!resolution || resolution.modality !== 'LICENSED STREAM' || !resolution.streamUrl) {
-          const reason =
-            resolution?.reason ||
-            availability.reason ||
-            (availability.modality === 'YOUTUBE EMBED'
-              ? 'Faixa reproduzida via YouTube Embed sem stream de áudio direto para download offline.'
-              : 'Faixa indisponível para download offline.');
-
-          const currentEntry = this.trackEntries.get(key);
-          if (currentEntry && currentEntry.downloadId === downloadId && currentEntry.status !== 'cancelled') {
-            this.trackEntries.set(key, {
-              ...currentEntry,
-              status: 'error',
-              percent: null,
-              errorMessage: reason,
-              record: null,
-              updatedAt: Date.now(),
-            });
-            this.emitChange();
-            this.schedulePersist();
-          }
-          return;
-        }
+      if (!availability) {
+        throw new Error('A API não confirmou se esta faixa pode ser baixada offline.');
+      }
+      if (availability.modality === 'YOUTUBE EMBED') {
+        this.markTrackUnsupported(
+          key,
+          downloadId,
+          availability.reason ||
+            'Esta faixa só está disponível por YouTube Embed e não pode ser baixada para reprodução offline.',
+        );
+        return;
+      }
+      if (!availability.available || availability.modality !== 'LICENSED STREAM') {
+        this.markTrackUnsupported(
+          key,
+          downloadId,
+          availability.reason || 'A fonte atual não permite o download para reprodução offline.',
+        );
+        return;
       }
 
       const result = await downloadTrackToDevice(track, {
@@ -763,6 +773,7 @@ export class OfflineDownloadManager {
           bytesReceived: validRec.sizeBytes,
           totalBytes: validRec.sizeBytes,
           errorMessage: null,
+          errorKind: null,
           record: validRec,
           updatedAt: Date.now(),
         });
@@ -772,6 +783,7 @@ export class OfflineDownloadManager {
           status: 'completed',
           percent: 100,
           errorMessage: null,
+          errorKind: null,
           updatedAt: Date.now(),
         });
       }
@@ -801,6 +813,7 @@ export class OfflineDownloadManager {
           percent: null,
           errorMessage:
             err instanceof Error ? err.message : 'Falha ao baixar faixa.',
+          errorKind: 'technical',
           record: null,
           updatedAt: Date.now(),
         });

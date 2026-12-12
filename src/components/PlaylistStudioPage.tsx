@@ -888,6 +888,13 @@ export function PlaylistStudioPage({
                         >
                           <Loader2 className="size-4 animate-spin" />
                         </span>
+                      ) : entry?.status === 'error' && entry.errorKind === 'unsupported' ? (
+                        <span
+                          title={entry.errorMessage || 'Esta fonte não permite reprodução offline.'}
+                          className="inline-flex size-8 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-200"
+                        >
+                          <X className="size-4" />
+                        </span>
                       ) : (
                         <IconButton
                           label="Baixar faixa"

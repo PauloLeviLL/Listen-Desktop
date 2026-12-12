@@ -348,6 +348,7 @@ export function resolveTrackDownloadUrl(
       if (parsed.origin === new URL(API_BASE_URL).origin) {
         return parsed.toString();
       }
+      return parsed.toString();
     } catch {
       // Fallback para montagem explícita com externalId
     }
@@ -422,12 +423,25 @@ export async function checkRemoteTrackAvailability(
     signal,
   });
 
-  if (!res.ok) return null;
   const data = await readJsonSafe<TrackAvailabilityResponse>(
     res,
     'Falha ao checar disponibilidade',
   );
-  if (!data) return null;
+  if (
+    !data ||
+    typeof data.available !== 'boolean' ||
+    !['LOCAL', 'LICENSED STREAM', 'YOUTUBE EMBED', 'UNAVAILABLE'].includes(data.modality) ||
+    typeof data.provider !== 'string' ||
+    data.provider.trim().toLowerCase() !== track.provider.trim().toLowerCase() ||
+    typeof data.externalId !== 'string' ||
+    data.externalId.trim() !== track.externalId.trim() ||
+    (data.reason !== undefined && data.reason !== null && typeof data.reason !== 'string') ||
+    (data.fromLocalDisk !== undefined && typeof data.fromLocalDisk !== 'boolean') ||
+    (data.available && data.modality === 'UNAVAILABLE') ||
+    (!data.available && data.modality === 'LICENSED STREAM')
+  ) {
+    throw new Error('A API retornou uma resposta inválida ao verificar a disponibilidade offline.');
+  }
 
   writeCache(key, data, 30 * 1000);
   return data;

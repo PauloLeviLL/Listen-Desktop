@@ -6,6 +6,8 @@ await register('./ts-loader.mjs', import.meta.url);
 const mediaStorage = await import('../src/services/mediaStorage.ts');
 const { getPlaybackAudioObjectUrl, cacheAudioFromStream } = mediaStorage;
 const { PlaybackManager } = await import('../src/services/playbackManager.ts');
+const listenApi = await import('../src/services/listenApi.ts');
+const { OfflineDownloadManager } = await import('../src/services/offlineDownloads.ts');
 
 const track = (id) => ({
   provider: 'youtube',
@@ -55,6 +57,7 @@ function installBrowserMocks(fetchImpl) {
   globalThis.window = {
     caches: { open: async () => cache },
     setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, String(value)),
@@ -129,6 +132,33 @@ class FakeAudio {
 }
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForEntry(manager, key) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const entry = manager.getSnapshot().trackEntries[key];
+    if (entry && ['completed', 'error', 'cancelled'].includes(entry.status)) return entry;
+    await delay(2);
+  }
+  throw new Error(`Download entry ${key} did not reach a terminal state`);
+}
+
+async function runManagerDownload({ track: targetTrack, availability, invoke, fetchImpl }) {
+  const browser = installBrowserMocks(
+    fetchImpl ?? (async () => Response.json(availability, { status: 200 })),
+  );
+  const manager = new OfflineDownloadManager();
+  try {
+    await manager.initialize();
+    window.__TAURI_INTERNALS__ = { invoke };
+    manager.enqueueStandaloneTrack(targetTrack, true);
+    const key = listenApi.getTrackKey(targetTrack);
+    return { manager, browser, key, entry: await waitForEntry(manager, key) };
+  } catch (error) {
+    manager.dispose();
+    browser.restore();
+    throw error;
+  }
+}
 
 const audioResponse = () => new Response(new Blob([new Uint8Array(4096)], { type: 'audio/mpeg' }));
 
@@ -368,6 +398,230 @@ test('active playback object URL is revoked only after switching its audio sourc
     manager.dispose();
     await delay(300);
     globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('authorized direct source reaches Tauri and only completes with a validated record', async () => {
+  let downloadCalls = 0;
+  const sourceTrack = { ...track('licensed'), streamUrl: 'https://licensed.example/audio.mp3' };
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+      fromLocalDisk: false,
+      reason: null,
+    },
+    invoke: async (command, args) => {
+      if (command === 'download_track_audio') {
+        downloadCalls += 1;
+        assert.equal(args.track.streamUrl, 'https://licensed.example/audio.mp3');
+        return {
+          key: 'youtube:licensed',
+          provider: sourceTrack.provider,
+          externalId: sourceTrack.externalId,
+          title: sourceTrack.title,
+          artist: sourceTrack.artist,
+          album: sourceTrack.album,
+          durationSeconds: sourceTrack.durationSeconds,
+          artworkUrl: null,
+          fileName: 'licensed.mp3',
+          localPath: 'C:/Listen/downloads/licensed.mp3',
+          sizeBytes: 4096,
+          downloadedAt: 1,
+          validated: true,
+        };
+      }
+      return false;
+    },
+  });
+  try {
+    assert.equal(downloadCalls, 1);
+    assert.equal(result.entry.status, 'completed', result.entry.errorMessage ?? 'no error message');
+    assert.equal(result.entry.record?.sizeBytes, 4096);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('YouTube Embed is reported as unsupported and never reaches Tauri audio download', async () => {
+  let downloadCalls = 0;
+  const sourceTrack = track('embed-only');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'YOUTUBE EMBED',
+      fromLocalDisk: false,
+      reason: null,
+    },
+    invoke: async (command) => {
+      if (command === 'download_track_audio') downloadCalls += 1;
+      return false;
+    },
+  });
+  try {
+    assert.equal(downloadCalls, 0);
+    assert.equal(result.entry.status, 'error');
+    assert.equal(result.entry.errorKind, 'unsupported');
+    assert.match(result.entry.errorMessage, /YouTube Embed/);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('availability API failure is surfaced as a technical error without invoking Tauri', async () => {
+  let downloadCalls = 0;
+  const sourceTrack = track('api-down');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: null,
+    fetchImpl: async () => { throw new TypeError('API indisponível'); },
+    invoke: async (command) => {
+      if (command === 'download_track_audio') downloadCalls += 1;
+      return false;
+    },
+  });
+  try {
+    assert.equal(downloadCalls, 0);
+    assert.equal(result.entry.status, 'error');
+    assert.equal(result.entry.errorKind, 'technical');
+    assert.match(result.entry.errorMessage, /conectar à API|API indisponível/i);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('invalid availability payload is rejected and cannot authorize a download', async () => {
+  let downloadCalls = 0;
+  const sourceTrack = track('invalid-availability');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: null,
+    fetchImpl: async () => Response.json({ available: true, modality: 'LICENSED STREAM' }),
+    invoke: async (command) => {
+      if (command === 'download_track_audio') downloadCalls += 1;
+      return false;
+    },
+  });
+  try {
+    assert.equal(downloadCalls, 0);
+    assert.equal(result.entry.status, 'error');
+    assert.equal(result.entry.errorKind, 'technical');
+    assert.match(result.entry.errorMessage, /resposta inválida/i);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('Tauri transfer failure is reported as technical and not as completed', async () => {
+  const sourceTrack = track('transfer-fail');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+    },
+    invoke: async (command) => {
+      if (command === 'download_track_audio') throw new Error('HTTP 502 do proxy de áudio');
+      return false;
+    },
+  });
+  try {
+    assert.equal(result.entry.status, 'error');
+    assert.equal(result.entry.errorKind, 'technical');
+    assert.equal(result.entry.errorMessage, 'HTTP 502 do proxy de áudio');
+    assert.equal(result.entry.percent, null);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('invalid Tauri download record is surfaced as a technical failure', async () => {
+  const sourceTrack = track('invalid-record');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+      fromLocalDisk: false,
+      reason: null,
+    },
+    invoke: async (command) => command === 'download_track_audio'
+      ? {
+          key: 'wrong-track',
+          provider: sourceTrack.provider,
+          externalId: sourceTrack.externalId,
+          fileName: 'invalid.mp3',
+          localPath: 'C:/Listen/downloads/invalid.mp3',
+          sizeBytes: 4096,
+          validated: true,
+        }
+      : false,
+  });
+  try {
+    assert.equal(result.entry.status, 'error');
+    assert.equal(result.entry.errorKind, 'technical');
+    assert.match(result.entry.errorMessage, /inválido ou incompleto/i);
+    assert.equal(result.manager.getSnapshot().downloadedRecords['youtube:invalid-record'], undefined);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('cancelling an active Tauri download remains cancelled and is not recorded offline', async () => {
+  const browser = installBrowserMocks(async () => Response.json({
+    provider: 'youtube',
+    externalId: 'cancel-download',
+    available: true,
+    modality: 'LICENSED STREAM',
+    fromLocalDisk: false,
+    reason: null,
+  }));
+  const sourceTrack = track('cancel-download');
+  const manager = new OfflineDownloadManager();
+  let rejectDownload;
+  let downloadStarted = false;
+  try {
+    await manager.initialize();
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command) => {
+        if (command === 'download_track_audio') {
+          downloadStarted = true;
+          return await new Promise((_resolve, reject) => { rejectDownload = reject; });
+        }
+        if (command === 'cancel_track_download') {
+          rejectDownload(new Error('Download cancelado.'));
+          return true;
+        }
+        return false;
+      },
+    };
+    manager.enqueueStandaloneTrack(sourceTrack, true);
+    for (let attempt = 0; attempt < 100 && !downloadStarted; attempt += 1) await delay(2);
+    assert.equal(downloadStarted, true);
+    const key = listenApi.getTrackKey(sourceTrack);
+    await manager.cancelTrackDownload(key);
+    await delay(5);
+    assert.equal(manager.getSnapshot().trackEntries[key].status, 'cancelled');
+    assert.equal(manager.getSnapshot().downloadedRecords[key], undefined);
+  } finally {
+    manager.dispose();
     browser.restore();
   }
 });

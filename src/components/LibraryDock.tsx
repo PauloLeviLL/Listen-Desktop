@@ -212,6 +212,18 @@ export function LibraryDock({
     }
 
     if (entry?.status === 'error') {
+      if (entry.errorKind === 'unsupported') {
+        return (
+          <span
+            title={entry.errorMessage || 'Esta fonte não permite reprodução offline.'}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-2xs font-medium text-amber-200"
+          >
+            <AlertCircle className="size-3" />
+            <span>Indisponível offline</span>
+          </span>
+        );
+      }
+
       return (
         <div className="flex shrink-0 items-center gap-1">
           <span

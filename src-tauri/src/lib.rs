@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -12,6 +13,9 @@ use tauri_plugin_deep_link::DeepLinkExt;
 struct DownloadManagerState {
   active_tokens: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
 }
+
+static MANIFEST_LOCK: Mutex<()> = Mutex::new(());
+static MANIFEST_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,8 +84,7 @@ fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
     .app_data_dir()
     .map_err(|e| format!("Falha ao obter diretório de dados do app: {e}"))?;
   let dir = base.join("downloads");
-  fs::create_dir_all(&dir)
-    .map_err(|e| format!("Falha ao criar pasta de downloads: {e}"))?;
+  fs::create_dir_all(&dir).map_err(|e| format!("Falha ao criar pasta de downloads: {e}"))?;
   Ok(dir)
 }
 
@@ -89,22 +92,48 @@ fn manifest_path(dir: &Path) -> PathBuf {
   dir.join("manifest.json")
 }
 
-fn read_manifest_records(dir: &Path) -> Vec<DownloadedTrackRecord> {
+fn read_manifest_records(dir: &Path) -> Result<Vec<DownloadedTrackRecord>, String> {
   let path = manifest_path(dir);
-  let Ok(content) = fs::read_to_string(&path) else {
-    return Vec::new();
+  let content = match fs::read_to_string(&path) {
+    Ok(value) => value,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+    Err(error) => return Err(format!("Falha ao ler manifest.json: {error}")),
   };
-  serde_json::from_str::<Vec<DownloadedTrackRecord>>(&content).unwrap_or_default()
+  serde_json::from_str::<Vec<DownloadedTrackRecord>>(&content)
+    .map_err(|error| format!("Manifesto offline invÃ¡lido; downloads preservados: {error}"))
+}
+
+struct TempPathCleanup(PathBuf);
+
+impl Drop for TempPathCleanup {
+  fn drop(&mut self) {
+    let _ = fs::remove_file(&self.0);
+  }
 }
 
 fn write_manifest_atomic(dir: &Path, records: &[DownloadedTrackRecord]) -> Result<(), String> {
+  let _guard = MANIFEST_LOCK
+    .lock()
+    .map_err(|_| "Falha ao proteger manifesto offline.".to_string())?;
+  write_manifest_atomic_unlocked(dir, records)
+}
+
+fn write_manifest_atomic_unlocked(
+  dir: &Path,
+  records: &[DownloadedTrackRecord],
+) -> Result<(), String> {
   let final_path = manifest_path(dir);
-  let tmp_path = dir.join("manifest.json.tmp");
+  let sequence = MANIFEST_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+  let tmp_path = dir.join(format!("manifest-{}-{sequence}.tmp", std::process::id()));
+  let _tmp_cleanup = TempPathCleanup(tmp_path.clone());
   let json = serde_json::to_string_pretty(records)
     .map_err(|e| format!("Falha ao serializar manifest.json: {e}"))?;
 
   {
-    let mut file = File::create(&tmp_path)
+    let mut file = fs::OpenOptions::new()
+      .write(true)
+      .create_new(true)
+      .open(&tmp_path)
       .map_err(|e| format!("Falha ao criar manifesto temporário: {e}"))?;
     file
       .write_all(json.as_bytes())
@@ -115,18 +144,28 @@ fn write_manifest_atomic(dir: &Path, records: &[DownloadedTrackRecord]) -> Resul
   }
 
   if final_path.exists() {
-    let _ = fs::remove_file(&final_path);
+    let backup_path = dir.join("manifest.json.previous");
+    let _ = fs::remove_file(&backup_path);
+    fs::rename(&final_path, &backup_path)
+      .map_err(|e| format!("Falha ao preservar manifesto existente: {e}"))?;
+    if let Err(e) = fs::rename(&tmp_path, &final_path) {
+      let _ = fs::rename(&backup_path, &final_path);
+      let _ = fs::remove_file(&tmp_path);
+      return Err(format!("Falha ao promover manifest.json: {e}"));
+    }
+    let _ = fs::remove_file(&backup_path);
+    return Ok(());
   }
   fs::rename(&tmp_path, &final_path)
     .map_err(|e| format!("Falha ao promover manifest.json: {e}"))?;
   Ok(())
 }
 
-fn cleanup_stale_part_files(dir: &Path) {
-  let Ok(entries) = fs::read_dir(dir) else {
-    return;
-  };
-  for entry in entries.flatten() {
+fn cleanup_stale_part_files(dir: &Path, active_download_ids: &[String]) -> Result<(), String> {
+  let entries = fs::read_dir(dir)
+    .map_err(|e| format!("Falha ao listar arquivos temporários de download: {e}"))?;
+  for entry in entries {
+    let entry = entry.map_err(|e| format!("Falha ao ler diretório de downloads: {e}"))?;
     let path = entry.path();
     if !path.is_file() {
       continue;
@@ -135,15 +174,37 @@ fn cleanup_stale_part_files(dir: &Path) {
       .file_name()
       .and_then(|n| n.to_str())
       .unwrap_or_default();
-    if name.ends_with(".part") || name.ends_with(".tmp") {
-      let _ = fs::remove_file(&path);
+    let is_active = active_download_ids
+      .iter()
+      .any(|id| name.ends_with(&format!("-{id}.part")));
+    if !is_active && (name.ends_with(".part") || name.ends_with(".tmp")) {
+      fs::remove_file(&path)
+        .map_err(|e| format!("Falha ao remover arquivo temporário de download: {e}"))?;
     }
   }
+  Ok(())
 }
 
-fn reconcile_records_with_disk(dir: &Path) -> Vec<DownloadedTrackRecord> {
-  cleanup_stale_part_files(dir);
-  let raw = read_manifest_records(dir);
+fn reconcile_records_with_disk(
+  dir: &Path,
+  active_download_ids: &[String],
+  cleanup_stale: bool,
+) -> Result<Vec<DownloadedTrackRecord>, String> {
+  let _guard = MANIFEST_LOCK
+    .lock()
+    .map_err(|_| "Falha ao proteger manifesto offline.".to_string())?;
+  if cleanup_stale {
+    cleanup_stale_part_files(dir, active_download_ids)?;
+  }
+  let backup_path = dir.join("manifest.json.previous");
+  let final_path = manifest_path(dir);
+  if !final_path.exists() && backup_path.exists() {
+    fs::rename(&backup_path, &final_path)
+      .map_err(|e| format!("Falha ao recuperar manifesto anterior: {e}"))?;
+  } else if final_path.exists() && backup_path.exists() {
+    let _ = fs::remove_file(&backup_path);
+  }
+  let raw = read_manifest_records(dir)?;
   let mut valid: Vec<DownloadedTrackRecord> = Vec::new();
   let mut seen_keys = std::collections::HashSet::new();
 
@@ -152,6 +213,34 @@ fn reconcile_records_with_disk(dir: &Path) -> Vec<DownloadedTrackRecord> {
       continue;
     }
     let path = Path::new(&record.local_path);
+    if !path.starts_with(dir) {
+      continue;
+    }
+    let audio_name = path
+      .file_name()
+      .and_then(|name| name.to_str())
+      .unwrap_or_default();
+    let audio_backup = path.with_file_name(format!("{audio_name}.previous"));
+    if audio_backup.is_file() {
+      let current_matches_manifest = fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.len() == record.size_bytes)
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+                .map(|modified| modified.as_secs().abs_diff(record.downloaded_at) <= 5)
+        .unwrap_or(false);
+      if current_matches_manifest {
+        fs::remove_file(&audio_backup)
+          .map_err(|e| format!("Falha ao limpar backup de download: {e}"))?;
+      } else {
+        if path.exists() {
+          fs::remove_file(path)
+            .map_err(|e| format!("Falha ao recuperar download anterior: {e}"))?;
+        }
+        fs::rename(&audio_backup, path)
+          .map_err(|e| format!("Falha ao recuperar download anterior: {e}"))?;
+      }
+    }
     if !path.is_file() {
       continue;
     }
@@ -167,8 +256,8 @@ fn reconcile_records_with_disk(dir: &Path) -> Vec<DownloadedTrackRecord> {
     valid.push(record);
   }
 
-  let _ = write_manifest_atomic(dir, &valid);
-  valid
+  write_manifest_atomic_unlocked(dir, &valid)?;
+  Ok(valid)
 }
 
 fn sanitize_stem(raw: &str) -> String {
@@ -322,7 +411,9 @@ async fn download_track_audio(
         status: status.to_string(),
         bytes_received: bytes_so_far,
         total_bytes: total,
-        percent: total.filter(|&t| t > 0).map(|t| ((bytes_so_far as f64 / t as f64) * 100.0).min(99.0)),
+        percent: total
+          .filter(|&t| t > 0)
+          .map(|t| ((bytes_so_far as f64 / t as f64) * 100.0).min(99.0)),
         message: Some(err_msg.clone()),
         record: None,
       },
@@ -331,7 +422,12 @@ async fn download_track_audio(
   };
 
   if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-    return Err(fail_and_cleanup("Download cancelado.".to_string(), "cancelled", 0, None));
+    return Err(fail_and_cleanup(
+      "Download cancelado.".to_string(),
+      "cancelled",
+      0,
+      None,
+    ));
   }
 
   let client = match reqwest::Client::builder()
@@ -354,7 +450,12 @@ async fn download_track_audio(
     Ok(r) => r,
     Err(e) => {
       if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(fail_and_cleanup("Download cancelado.".to_string(), "cancelled", 0, None));
+        return Err(fail_and_cleanup(
+          "Download cancelado.".to_string(),
+          "cancelled",
+          0,
+          None,
+        ));
       }
       return Err(fail_and_cleanup(
         format!("Falha ao conectar no fluxo de áudio: {e}"),
@@ -376,7 +477,10 @@ async fn download_track_audio(
   if !status.is_success() {
     let body_err = response.text().await.unwrap_or_default();
     return Err(fail_and_cleanup(
-      format!("Servidor retornou status HTTP {status}: {}", body_err.trim()),
+      format!(
+        "Servidor retornou status HTTP {status}: {}",
+        body_err.trim()
+      ),
       "error",
       0,
       total_bytes,
@@ -533,10 +637,34 @@ async fn download_track_audio(
     }
   }
 
-  if target_path.exists() {
-    let _ = fs::remove_file(&target_path);
+  let _manifest_guard = match MANIFEST_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(_) => {
+      return Err(fail_and_cleanup(
+        "Falha ao proteger manifesto offline.".to_string(),
+        "error",
+        part_len,
+        total_bytes,
+      ));
+    }
+  };
+  let backup_path = dir.join(format!("{}.previous", final_file_name));
+  let had_previous = target_path.exists();
+  if had_previous {
+    let _ = fs::remove_file(&backup_path);
+    if let Err(e) = fs::rename(&target_path, &backup_path) {
+      return Err(fail_and_cleanup(
+        format!("Falha ao preservar download existente: {e}"),
+        "error",
+        part_len,
+        total_bytes,
+      ));
+    }
   }
   if let Err(e) = fs::rename(&part_path, &target_path) {
+    if had_previous {
+      let _ = fs::rename(&backup_path, &target_path);
+    }
     return Err(fail_and_cleanup(
       format!("Falha ao promover arquivo para o destino final: {e}"),
       "error",
@@ -549,6 +677,9 @@ async fn download_track_audio(
     Ok(m) if m.len() >= 1024 => m.len(),
     _ => {
       let _ = fs::remove_file(&target_path);
+      if had_previous {
+        let _ = fs::rename(&backup_path, &target_path);
+      }
       cleanup_token();
       let msg = "Falha na validação final do arquivo salvo.".to_string();
       emit_progress(
@@ -588,12 +719,37 @@ async fn download_track_audio(
     validated: true,
   };
 
-  let mut records: Vec<DownloadedTrackRecord> = read_manifest_records(&dir)
-    .into_iter()
-    .filter(|r| r.key != key)
-    .collect();
+  let mut records = match read_manifest_records(&dir) {
+    Ok(records) => records,
+    Err(error) => {
+      let _ = fs::remove_file(&target_path);
+      if had_previous {
+        let _ = fs::rename(&backup_path, &target_path);
+      }
+      cleanup_token();
+      emit_progress(
+        &app,
+        DownloadProgressEvent {
+          download_id: track.download_id,
+          key,
+          status: "error".to_string(),
+          bytes_received: final_len,
+          total_bytes,
+          percent: None,
+          message: Some(error.clone()),
+          record: None,
+        },
+      );
+      return Err(error);
+    }
+  };
+  records.retain(|r| r.key != key);
   records.insert(0, record.clone());
-  if let Err(e) = write_manifest_atomic(&dir, &records) {
+  if let Err(e) = write_manifest_atomic_unlocked(&dir, &records) {
+    let _ = fs::remove_file(&target_path);
+    if had_previous {
+      let _ = fs::rename(&backup_path, &target_path);
+    }
     cleanup_token();
     emit_progress(
       &app,
@@ -610,6 +766,10 @@ async fn download_track_audio(
     );
     return Err(e);
   }
+  if had_previous {
+    let _ = fs::remove_file(&backup_path);
+  }
+  drop(_manifest_guard);
 
   cleanup_token();
   emit_progress(
@@ -630,9 +790,19 @@ async fn download_track_audio(
 }
 
 #[tauri::command]
-fn list_downloaded_tracks(app: AppHandle) -> Result<Vec<DownloadedTrackRecord>, String> {
+fn list_downloaded_tracks(
+  app: AppHandle,
+  state: State<'_, DownloadManagerState>,
+) -> Result<Vec<DownloadedTrackRecord>, String> {
   let dir = downloads_dir(&app)?;
-  Ok(reconcile_records_with_disk(&dir))
+  let active_ids = state
+    .active_tokens
+    .lock()
+    .map_err(|_| "Falha ao acessar downloads ativos.".to_string())?
+    .keys()
+    .cloned()
+    .collect::<Vec<_>>();
+  reconcile_records_with_disk(&dir, &active_ids, false)
 }
 
 #[tauri::command]
@@ -641,8 +811,8 @@ fn read_downloaded_track_bytes(path: String) -> Result<Vec<u8>, String> {
   if !file_path.is_file() {
     return Err("Arquivo local não encontrado no disco.".to_string());
   }
-  let meta = fs::metadata(file_path)
-    .map_err(|e| format!("Falha ao inspecionar arquivo local: {e}"))?;
+  let meta =
+    fs::metadata(file_path).map_err(|e| format!("Falha ao inspecionar arquivo local: {e}"))?;
   if meta.len() < 1024 {
     return Err("Arquivo local incompleto ou inválido.".to_string());
   }
@@ -658,6 +828,159 @@ fn read_offline_library_state(app: AppHandle) -> Result<String, String> {
   }
   fs::read_to_string(&state_path)
     .map_err(|e| format!("Falha ao ler estado da biblioteca offline: {e}"))
+}
+
+#[cfg(test)]
+mod download_storage_tests {
+  use super::*;
+  use std::thread;
+
+  fn test_dir(label: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+      "listen-{label}-{}-{}",
+      std::process::id(),
+      now_epoch_seconds()
+    ));
+    fs::create_dir_all(&path).unwrap();
+    path
+  }
+
+  fn record(key: &str) -> DownloadedTrackRecord {
+    DownloadedTrackRecord {
+      key: key.into(),
+      provider: "fixture".into(),
+      external_id: key.into(),
+      title: key.into(),
+      artist: "artist".into(),
+      album: "album".into(),
+      duration_seconds: 10,
+      artwork_url: None,
+      file_name: format!("{key}.mp3"),
+      local_path: format!("{key}.mp3"),
+      size_bytes: 1024,
+      downloaded_at: 1,
+      validated: true,
+    }
+  }
+
+  #[test]
+  fn manifest_replacement_preserves_valid_data_and_concurrent_writes_remain_valid() {
+    let dir = test_dir("manifest");
+    write_manifest_atomic(&dir, &[record("initial")]).unwrap();
+    let workers = (0..8)
+      .map(|index| {
+        let dir = dir.clone();
+        thread::spawn(move || {
+          write_manifest_atomic(&dir, &[record(&format!("track-{index}"))]).unwrap()
+        })
+      })
+      .collect::<Vec<_>>();
+    for worker in workers {
+      worker.join().unwrap();
+    }
+    let data = fs::read_to_string(manifest_path(&dir)).unwrap();
+    let parsed: Vec<DownloadedTrackRecord> = serde_json::from_str(&data).unwrap();
+    assert_eq!(parsed.len(), 1);
+    let _ = fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn malformed_manifest_is_reported_and_active_partial_download_is_preserved() {
+    let dir = test_dir("reconcile");
+    fs::write(manifest_path(&dir), "not-json").unwrap();
+    let active = dir.join("track-id-active-download.part");
+    let stale = dir.join("track-id-stale-download.part");
+    fs::write(&active, b"active").unwrap();
+    fs::write(&stale, b"stale").unwrap();
+    cleanup_stale_part_files(&dir, &["active-download".to_string()]).unwrap();
+    assert!(active.exists());
+    assert!(!stale.exists());
+    assert!(read_manifest_records(&dir).is_err());
+    assert_eq!(fs::read_to_string(manifest_path(&dir)).unwrap(), "not-json");
+    let _ = fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn failed_manifest_replacement_keeps_the_previous_manifest() {
+    let dir = test_dir("manifest-failure");
+    write_manifest_atomic(&dir, &[record("preserve-me")]).unwrap();
+    let previous = dir.join("manifest.json.previous");
+    fs::create_dir_all(&previous).unwrap();
+    fs::write(previous.join("blocker"), b"keep").unwrap();
+
+    assert!(write_manifest_atomic(&dir, &[record("must-not-commit")]).is_err());
+    let records = read_manifest_records(&dir).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].key, "preserve-me");
+    assert!(!dir.read_dir().unwrap().any(|entry| {
+      entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".tmp")
+    }));
+    let _ = fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn restart_reconciliation_keeps_a_valid_offline_track() {
+    let dir = test_dir("restart");
+    let audio_path = dir.join("offline.mp3");
+    fs::write(&audio_path, vec![7_u8; 2048]).unwrap();
+    let mut saved = record("offline-track");
+    saved.file_name = "offline.mp3".into();
+    saved.local_path = audio_path.to_string_lossy().to_string();
+    write_manifest_atomic(&dir, &[saved]).unwrap();
+
+    let restored = reconcile_records_with_disk(&dir, &[], true).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert!(restored[0].validated);
+    assert_eq!(restored[0].size_bytes, 2048);
+    assert!(audio_path.is_file());
+    let _ = fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn restart_restores_previous_audio_after_an_interrupted_replacement() {
+    let dir = test_dir("audio-rollback");
+    let audio_path = dir.join("offline.mp3");
+    let audio_backup = dir.join("offline.mp3.previous");
+    fs::write(&audio_path, vec![1_u8; 1024]).unwrap();
+    fs::write(&audio_backup, vec![2_u8; 2048]).unwrap();
+    let mut saved = record("offline-track");
+    saved.file_name = "offline.mp3".into();
+    saved.local_path = audio_path.to_string_lossy().to_string();
+    saved.size_bytes = 2048;
+    write_manifest_atomic(&dir, &[saved]).unwrap();
+
+    let restored = reconcile_records_with_disk(&dir, &[], true).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].size_bytes, 2048);
+    assert_eq!(fs::read(&audio_path).unwrap()[0], 2);
+    assert!(!audio_backup.exists());
+    let _ = fs::remove_dir_all(dir);
+  }
+
+    #[test]
+    fn restart_cleans_audio_backup_after_manifest_commit() {
+        let dir = test_dir("audio-committed");
+        let audio_path = dir.join("offline.mp3");
+        let audio_backup = dir.join("offline.mp3.previous");
+        fs::write(&audio_path, vec![3_u8; 2048]).unwrap();
+        fs::write(&audio_backup, vec![4_u8; 1024]).unwrap();
+        let mut saved = record("offline-track");
+        saved.file_name = "offline.mp3".into();
+        saved.local_path = audio_path.to_string_lossy().to_string();
+        saved.size_bytes = 2048;
+        saved.downloaded_at = now_epoch_seconds();
+        write_manifest_atomic(&dir, &[saved]).unwrap();
+
+        let restored = reconcile_records_with_disk(&dir, &[], true).unwrap();
+        assert_eq!(restored[0].size_bytes, 2048);
+        assert_eq!(fs::read(&audio_path).unwrap()[0], 3);
+        assert!(!audio_backup.exists());
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 #[tauri::command]
@@ -709,7 +1032,9 @@ pub fn run() {
     ])
     .setup(|app| {
       if let Ok(dir) = downloads_dir(app.handle()) {
-        let _ = reconcile_records_with_disk(&dir);
+        if let Err(error) = reconcile_records_with_disk(&dir, &[], true) {
+          log::error!("Falha ao reconciliar biblioteca offline: {error}");
+        }
       }
 
       #[cfg(desktop)]
