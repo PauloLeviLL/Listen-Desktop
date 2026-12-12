@@ -88,6 +88,17 @@ fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
   Ok(dir)
 }
 
+// Resolve "..", e links simbólicos antes de comparar com a pasta permitida.
+fn resolve_inside_dir(dir: &Path, path: &Path) -> Result<PathBuf, String> {
+  let not_found = |_| "Arquivo local não encontrado no disco.".to_string();
+  let dir = dir.canonicalize().map_err(not_found)?;
+  let file = path.canonicalize().map_err(not_found)?;
+  if !file.starts_with(&dir) {
+    return Err("Arquivo fora da pasta de downloads.".to_string());
+  }
+  Ok(file)
+}
+
 fn manifest_path(dir: &Path) -> PathBuf {
   dir.join("manifest.json")
 }
@@ -806,17 +817,17 @@ fn list_downloaded_tracks(
 }
 
 #[tauri::command]
-fn read_downloaded_track_bytes(path: String) -> Result<Vec<u8>, String> {
-  let file_path = Path::new(&path);
+fn read_downloaded_track_bytes(app: AppHandle, path: String) -> Result<Vec<u8>, String> {
+  let file_path = resolve_inside_dir(&downloads_dir(&app)?, Path::new(&path))?;
   if !file_path.is_file() {
     return Err("Arquivo local não encontrado no disco.".to_string());
   }
   let meta =
-    fs::metadata(file_path).map_err(|e| format!("Falha ao inspecionar arquivo local: {e}"))?;
+    fs::metadata(&file_path).map_err(|e| format!("Falha ao inspecionar arquivo local: {e}"))?;
   if meta.len() < 1024 {
     return Err("Arquivo local incompleto ou inválido.".to_string());
   }
-  fs::read(file_path).map_err(|e| format!("Falha ao ler arquivo local: {e}"))
+  fs::read(&file_path).map_err(|e| format!("Falha ao ler arquivo local: {e}"))
 }
 
 #[tauri::command]
