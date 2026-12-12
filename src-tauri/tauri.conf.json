@@ -42,6 +42,11 @@
     }
   },
   "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": ["https://github.com/PauloLeviLL/Listen-Desktop/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    },
     "deep-link": {
       "mobile": [],
       "desktop": {

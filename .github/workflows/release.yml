@@ -1,0 +1,32 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Conferir chave pública e versão
+        shell: bash
+        run: |
+          node -e "const c=require('./src-tauri/tauri.conf.json'); if(!c.plugins.updater.pubkey) throw Error('pubkey vazia'); if('v'+c.version!==process.env.GITHUB_REF_NAME) throw Error('tag difere da versão')"
+      - run: npm ci
+      - run: npm run test:unit
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Listen ${{ github.ref_name }}
+          releaseDraft: true
+          args: --config src-tauri/tauri.release.conf.json

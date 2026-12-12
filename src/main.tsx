@@ -2,6 +2,7 @@ import { Profiler, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
+import { UpdateNotice } from './components/UpdateNotice.tsx';
 import { recordRootCommit } from './services/performanceMetrics';
 
 const container = document.getElementById('root');
@@ -14,5 +15,6 @@ createRoot(container).render(
     <Profiler id="listen-root" onRender={(_id, phase, actualDuration) => recordRootCommit(actualDuration, phase)}>
       <App />
     </Profiler>
+    <UpdateNotice />
   </StrictMode>,
 );
