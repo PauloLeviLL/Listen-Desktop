@@ -27,6 +27,7 @@ import {
   deletePlaylist,
   formatTime,
   getArtistProfile,
+  getArtistAlbums,
   getCurrentUser,
   getLikedTracks,
   getPlaybackHistory,
@@ -81,6 +82,7 @@ import {
 } from './services/playbackManager';
 import { setSavedPlaylistCover } from './services/playlistCoverStorage';
 import { getAppElapsedMs, recordPerformance, setPlaybackMetricsActive } from './services/performanceMetrics';
+import { createSearchPerformanceTracker } from './services/searchPerformance';
 import {
   extractYouTubeVideoId,
   ListenYouTubeEmbedAdapter,
@@ -93,13 +95,13 @@ const EMPTY_OVERVIEW: CatalogSearchOverview = {
   tracks: [],
 };
 
-function createLoadingArtistProfile(name: string, avatarUrl = ''): ArtistProfile {
+function createLoadingArtistProfile(name: string, avatarUrl = '', topTracks: CatalogTrack[] = []): ArtistProfile {
   return {
     name,
     subtitle: 'Artista',
     bannerUrl: '',
     avatarUrl,
-    topTracks: [],
+    topTracks,
     albums: [],
     singles: [],
     libraryTracks: [],
@@ -112,6 +114,7 @@ export function App() {
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
   const reportedCompletionKeyRef = useRef<string | null>(null);
   const searchRequestIdRef = useRef(0);
+  const searchMetricsRef = useRef<ReturnType<typeof createSearchPerformanceTracker> | null>(null);
   const playbackStartAtRef = useRef<number | null>(null);
   const albumOpenStartAtRef = useRef<number | null>(null);
   const playlistOpenStartAtRef = useRef<number | null>(null);
@@ -147,9 +150,12 @@ export function App() {
   const [trendingTracks, setTrendingTracks] = useState<CatalogTrack[]>([]);
   const [recommendationShelves, setRecommendationShelves] = useState<RecommendationShelf[]>([]);
   const [recommendedAlbums, setRecommendedAlbums] = useState<RecommendedAlbum[]>([]);
+  const [homeAlbumsStatus, setHomeAlbumsStatus] = useState<'loading' | 'success' | 'empty' | 'error'>('loading');
   const [activeAlbum, setActiveAlbum] = useState<RecommendedAlbum | null>(null);
   const [activeArtist, setActiveArtist] = useState<ArtistProfile | null>(null);
   const [isArtistLoading, setIsArtistLoading] = useState(false);
+  const [artistAlbumsStatus, setArtistAlbumsStatus] = useState<'loading' | 'success' | 'empty' | 'error' | 'timeout'>('success');
+  const [artistAlbumsRetry, setArtistAlbumsRetry] = useState(0);
   const [searchOverview, setSearchOverview] = useState<CatalogSearchOverview>(EMPTY_OVERVIEW);
   const [searchTracksLoading, setSearchTracksLoading] = useState(false);
   const [searchAlbumsLoading, setSearchAlbumsLoading] = useState(false);
@@ -205,6 +211,20 @@ export function App() {
       sectionChangeAtRef.current = null;
     }
   }, [section]);
+
+  useEffect(() => {
+    const tracker = searchMetricsRef.current;
+    if (!tracker) return;
+    if (searchOverview.tracks.length === 0 && searchOverview.albums.length === 0 && searchOverview.artists.length === 0) return;
+    let secondFrame = 0;
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => tracker.firstVisualUpdate());
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+    };
+  }, [searchOverview]);
 
   useEffect(() => {
     if (!activeAlbum || albumOpenStartAtRef.current === null) return;
@@ -722,11 +742,14 @@ export function App() {
   }, []);
 
   const syncUserLibrary = useCallback(async (forceRefresh = false) => {
+    setHomeAlbumsStatus('loading');
     const [likesData, playlistsData, historyData, recsData, sessionData] = await Promise.all([
       getLikedTracks(forceRefresh),
       getPlaylists(forceRefresh),
       getPlaybackHistory(forceRefresh),
-      getRecommendations(forceRefresh).catch(() => ({ shelves: [], albums: [] })),
+      getRecommendations(forceRefresh).catch(() => {
+        return null;
+      }),
       getPlaybackSession().catch(() => null),
     ]);
 
@@ -736,6 +759,7 @@ export function App() {
     setHistoryTracks(historyData);
     setRecommendationShelves(Array.isArray(recsData?.shelves) ? recsData.shelves : []);
     setRecommendedAlbums(Array.isArray(recsData?.albums) ? recsData.albums : []);
+    setHomeAlbumsStatus(!recsData ? 'error' : (recsData.albums.length > 0 ? 'success' : 'empty'));
 
     if (sessionData) {
       if (sessionData.queue.length > 0) {
@@ -753,6 +777,15 @@ export function App() {
       setShuffle(sessionData.shuffle);
       setRepeat(sessionData.repeatMode);
     }
+  }, []);
+
+  const handleRetryHomeAlbums = useCallback(() => {
+    setHomeAlbumsStatus('loading');
+    void getRecommendations(true).then((data) => {
+      setRecommendationShelves(data.shelves);
+      setRecommendedAlbums(data.albums);
+      setHomeAlbumsStatus(data.albums.length ? 'success' : 'empty');
+    }).catch(() => setHomeAlbumsStatus('error'));
   }, []);
 
   useEffect(() => {
@@ -822,17 +855,15 @@ export function App() {
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
+    searchMetricsRef.current = null;
     if (trimmed.length < 2) return;
 
     const controller = new AbortController();
     const requestId = ++searchRequestIdRef.current;
     const searchStartedAt = performance.now();
-    let firstResponseRecorded = false;
-    const recordFirstSearchResponse = (kind: string) => {
-      if (firstResponseRecorded) return;
-      firstResponseRecorded = true;
-      recordPerformance('search_first_response', performance.now() - searchStartedAt, { kind });
-    };
+    const correlationId = crypto.randomUUID();
+    const searchMetrics = createSearchPerformanceTracker(correlationId, searchStartedAt);
+    searchMetricsRef.current = searchMetrics;
 
     const timeoutId = window.setTimeout(async () => {
       if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
@@ -857,37 +888,43 @@ export function App() {
             onTracks: (tracks) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
-              recordFirstSearchResponse('tracks');
-              setSearchOverview((prev) => ({ ...prev, query: trimmed, tracks }));
+              searchMetrics.response('tracks', tracks.length);
+              const unique = new Map<string, CatalogTrack>();
+              for (const track of tracks) unique.set(`${track.provider.toLowerCase()}::${track.externalId}`, track);
+              setSearchOverview((prev) => ({ ...prev, query: trimmed, tracks: [...unique.values()] }));
               setSearchTracksLoading(false);
             },
             onAlbums: (albums) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
-              recordFirstSearchResponse('albums');
+              searchMetrics.response('albums', albums.length);
               setSearchOverview((prev) => ({ ...prev, query: trimmed, albums }));
               setSearchAlbumsLoading(false);
             },
             onArtists: (artists) => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
               receivedAnyEvent = true;
-              recordFirstSearchResponse('artists');
+              searchMetrics.response('artists', artists.length);
               setSearchOverview((prev) => ({ ...prev, query: trimmed, artists }));
               setSearchArtistsLoading(false);
-              recordPerformance('search_complete', performance.now() - searchStartedAt);
               if (artists[0]?.name) {
                 prefetchArtistProfile(artists[0].name);
               }
             },
             onDone: () => {
               if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+              searchMetrics.complete();
               setSearchTracksLoading(false);
               setSearchAlbumsLoading(false);
               setSearchArtistsLoading(false);
             },
           },
           controller.signal,
+          correlationId,
         );
+        if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          searchMetrics.flowEnded();
+        }
 
         if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
           void recordSearchQuery(trimmed).catch(() => {});
@@ -897,9 +934,14 @@ export function App() {
 
         if (!receivedAnyEvent) {
           try {
-            const overview = await searchCatalogOverview(trimmed, controller.signal);
+            const overview = await searchCatalogOverview(trimmed, controller.signal, correlationId);
             if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
+            searchMetrics.response('overview');
             setSearchOverview(overview);
+            searchMetrics.response('artists', overview.artists.length);
+            searchMetrics.response('albums', overview.albums.length);
+            searchMetrics.complete();
+            searchMetrics.flowEnded();
             void recordSearchQuery(trimmed).catch(() => {});
           } catch (fallbackErr) {
             if (controller.signal.aborted || requestId !== searchRequestIdRef.current) return;
@@ -910,6 +952,7 @@ export function App() {
         }
       } finally {
         if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          searchMetrics.flowEnded();
           setSearchTracksLoading(false);
           setSearchAlbumsLoading(false);
           setSearchArtistsLoading(false);
@@ -1023,6 +1066,9 @@ export function App() {
       const matchedArtistCard = searchOverview.artists.find(
         (a) => a.name.toLowerCase() === clean.toLowerCase(),
       );
+      const seedTracks = searchOverview.tracks.filter(
+        (track) => track.artist.trim().toLowerCase() === clean.toLowerCase(),
+      );
 
       setError(null);
       setActiveAlbum(null);
@@ -1030,13 +1076,28 @@ export function App() {
       setCreatingPlaylistPage(false);
       setSearchQuery('');
       setSearchOverview(EMPTY_OVERVIEW);
-      setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? ''));
+      setActiveArtist(createLoadingArtistProfile(clean, matchedArtistCard?.avatarUrl ?? '', seedTracks));
       setIsArtistLoading(true);
+      setArtistAlbumsStatus('loading');
+      void getArtistAlbums(clean, artistAlbumsRetry > 0)
+        .then((albums) => {
+          if (requestId !== artistRequestIdRef.current) return;
+          setArtistAlbumsStatus(albums.length ? 'success' : 'empty');
+          setActiveArtist((previous) => previous?.name.toLowerCase() === clean.toLowerCase()
+            ? { ...previous, albums }
+            : previous);
+        })
+        .catch((err) => {
+          if (requestId !== artistRequestIdRef.current) return;
+          setArtistAlbumsStatus(err instanceof DOMException && err.name === 'TimeoutError' ? 'timeout' : 'error');
+        });
 
       try {
-        const profile = await getArtistProfile(clean);
+        const profile = await getArtistProfile(clean, undefined, seedTracks);
         if (requestId !== artistRequestIdRef.current) return;
-        setActiveArtist(profile);
+        setActiveArtist((previous) => previous?.name.toLowerCase() === clean.toLowerCase()
+          ? { ...profile, albums: previous.albums }
+          : profile);
       } catch (err) {
         if (requestId !== artistRequestIdRef.current) return;
         setError(err instanceof Error ? err.message : 'Erro ao abrir página do artista');
@@ -1046,8 +1107,24 @@ export function App() {
         }
       }
     },
-    [searchOverview.artists],
+    [artistAlbumsRetry, searchOverview.artists, searchOverview.tracks],
   );
+
+  const handleRetryArtistAlbums = useCallback(() => {
+    if (!activeArtist) return;
+    setArtistAlbumsRetry((value) => value + 1);
+    setArtistAlbumsStatus('loading');
+    const requestId = artistRequestIdRef.current;
+    void getArtistAlbums(activeArtist.name, true)
+      .then((albums) => {
+        if (requestId !== artistRequestIdRef.current) return;
+        setArtistAlbumsStatus(albums.length ? 'success' : 'empty');
+        setActiveArtist((previous) => previous?.name === activeArtist.name ? { ...previous, albums } : previous);
+      })
+      .catch(() => {
+        if (requestId === artistRequestIdRef.current) setArtistAlbumsStatus('error');
+      });
+  }, [activeArtist]);
 
   const handleShufflePlay = useCallback(
     (tracks: readonly CatalogTrack[]) => {
@@ -1913,6 +1990,8 @@ export function App() {
             <ArtistPage
               profile={activeArtist}
               isLoading={isArtistLoading}
+              albumsStatus={artistAlbumsStatus}
+              onRetryAlbums={handleRetryArtistAlbums}
               currentTrackKey={currentKey}
               isPlaying={isPlaying}
               likedIds={likedIds}
@@ -1977,6 +2056,8 @@ export function App() {
                   trendingTracks={trendingTracks}
                   recommendationShelves={recommendationShelves}
                   recommendedAlbums={recommendedAlbums}
+                  homeAlbumsStatus={homeAlbumsStatus}
+                  onRetryHomeAlbums={handleRetryHomeAlbums}
                   searchOverview={searchOverview}
                   searchTracksLoading={searchQuery.trim().length >= 2 && searchTracksLoading}
                   searchAlbumsLoading={searchQuery.trim().length >= 2 && searchAlbumsLoading}

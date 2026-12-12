@@ -8,6 +8,7 @@ const { getPlaybackAudioObjectUrl, cacheAudioFromStream } = mediaStorage;
 const { PlaybackManager } = await import('../src/services/playbackManager.ts');
 const listenApi = await import('../src/services/listenApi.ts');
 const { OfflineDownloadManager } = await import('../src/services/offlineDownloads.ts');
+const { createSearchPerformanceTracker } = await import('../src/services/searchPerformance.ts');
 
 const track = (id) => ({
   provider: 'youtube',
@@ -29,6 +30,45 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+test('search completion is recorded once at the done event and visual timing is separate', () => {
+  let now = 100;
+  const events = [];
+  const tracker = createSearchPerformanceTracker('test-correlation', 100, () => now, (name, durationMs, fields) => {
+    events.push({ name, durationMs, fields });
+  });
+
+  now = 140;
+  tracker.response('tracks', 4);
+  now = 220;
+  tracker.response('artists', 1);
+  now = 225;
+  tracker.firstVisualUpdate();
+  tracker.firstVisualUpdate();
+  now = 270;
+  tracker.response('albums', 2);
+  now = 450;
+  tracker.complete();
+  tracker.complete();
+  now = 475;
+  tracker.flowEnded();
+  tracker.flowEnded();
+
+  assert.deepEqual(events.map((event) => event.name), [
+    'search_first_response',
+    'search_artists_response',
+    'search_first_visual_update',
+    'search_albums_response',
+    'search_done',
+    'search_complete',
+    'search_total',
+  ]);
+  assert.equal(events[0].durationMs, 40);
+  assert.equal(events[2].durationMs, 125);
+  assert.equal(events.at(-2).durationMs, 350);
+  assert.equal(events.at(-1).durationMs, 375);
+  assert.equal(events.at(-1).fields.correlationId, 'test-correlation');
+});
 
 function installBrowserMocks(fetchImpl) {
   const cacheItems = new Map();

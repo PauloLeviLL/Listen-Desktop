@@ -575,6 +575,7 @@ export async function searchCatalogTracks(
 export async function searchCatalogOverview(
   query: string,
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<CatalogSearchOverview> {
   const normalized = query.trim().toLowerCase();
   const cacheKey = `catalog:overview:${normalized}`;
@@ -584,7 +585,10 @@ export async function searchCatalogOverview(
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search/overview?q=${encodeURIComponent(query)}`,
     {
-      headers: authHeaders(),
+      headers: {
+        ...authHeaders(),
+        ...(correlationId ? { 'X-Correlation-ID': correlationId } : {}),
+      },
       signal,
     },
   );
@@ -608,6 +612,7 @@ export async function streamCatalogSearch(
   query: string,
   handlers: CatalogSearchStreamHandlers,
   signal?: AbortSignal,
+  correlationId?: string,
 ): Promise<void> {
   const normalized = query.trim().toLowerCase();
   const cacheKey = `catalog:stream:${normalized}`;
@@ -623,7 +628,10 @@ export async function streamCatalogSearch(
   const res = await fetch(
     `${API_BASE_URL}/api/catalog/search/stream?q=${encodeURIComponent(query)}`,
     {
-      headers: authHeaders(),
+      headers: {
+        ...authHeaders(),
+        ...(correlationId ? { 'X-Correlation-ID': correlationId } : {}),
+      },
       signal,
     },
   );
@@ -706,13 +714,12 @@ export async function streamCatalogSearch(
   if (!signal?.aborted && completed && (collected.tracks.length > 0 || collected.albums.length > 0)) {
     writeCache(cacheKey, collected, 3 * 60 * 1000);
   }
-
-  handlers.onDone?.();
 }
 
 export async function getArtistProfile(
   artistName: string,
   signal?: AbortSignal,
+  seedTracks: CatalogTrack[] = [],
 ): Promise<ArtistProfile> {
   const normalized = artistName.trim().toLowerCase();
   const cacheKey = `catalog:artist:${normalized}`;
@@ -724,13 +731,15 @@ export async function getArtistProfile(
     return existing as Promise<ArtistProfile>;
   }
 
-  const promise = fetch(
-    `${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}`,
-    {
-      headers: authHeaders(),
+  const useSeedRequest = seedTracks.length >= 18;
+  const promise = fetch(`${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}`, {
+      method: useSeedRequest ? 'POST' : 'GET',
+      headers: useSeedRequest
+        ? { 'Content-Type': 'application/json', ...authHeaders() }
+        : authHeaders(),
+      ...(useSeedRequest ? { body: JSON.stringify({ tracks: seedTracks }) } : {}),
       signal,
-    },
-  )
+    })
     .then(async (res) => {
       const data = await readJsonSafe<ArtistProfile>(
         res,
@@ -745,6 +754,37 @@ export async function getArtistProfile(
 
   inFlightRequests.set(cacheKey, promise);
   return promise;
+}
+
+export async function getArtistAlbums(artistName: string, forceRefresh = false): Promise<RecommendedAlbum[]> {
+  const normalized = artistName.trim().toLowerCase();
+  return cachedSingleFlight(
+    `catalog:artist-albums:${normalized}`,
+    5 * 60 * 1000,
+    async () => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 30_000);
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE_URL}/api/catalog/artist/${encodeURIComponent(artistName)}/albums`, {
+          headers: authHeaders(),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          const timeoutError = new Error('Tempo limite ao carregar a discografia');
+          timeoutError.name = 'TimeoutError';
+          throw timeoutError;
+        }
+        throw error;
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      const data = await readJsonSafe<RecommendedAlbum[]>(res, 'Falha ao carregar discografia');
+      return Array.isArray(data) ? data : [];
+    },
+    forceRefresh,
+  );
 }
 
 export function prefetchArtistProfile(artistName: string): void {

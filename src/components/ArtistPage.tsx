@@ -21,6 +21,8 @@ const blockedBannerUrlsCache = new Set<string>();
 export interface ArtistPageProps {
   profile: ArtistProfile;
   isLoading?: boolean;
+  albumsStatus?: 'loading' | 'success' | 'empty' | 'error' | 'timeout';
+  onRetryAlbums?: () => void;
   currentTrackKey: string | null;
   isPlaying: boolean;
   likedIds: Set<string>;
@@ -64,52 +66,11 @@ function useResponsiveAlbumPageSize(): number {
   return pageSize;
 }
 
-function ArtistSkeletonSections() {
-  return (
-    <div className="space-y-10 bg-canvas p-5 sm:p-8">
-      <section className="space-y-3">
-        <div className="h-6 w-36 animate-pulse rounded bg-surface" />
-        <div className="space-y-2.5">
-          {Array.from({ length: 5 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="flex items-center justify-between gap-3.5 rounded-xl border border-white/6 bg-surface/75 p-2.5"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                <div className="h-3.5 w-6 animate-pulse rounded bg-white/10" />
-                <div className="size-11 shrink-0 animate-pulse rounded bg-white/10" />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="h-4 w-2/5 animate-pulse rounded bg-white/10" />
-                  <div className="h-3 w-1/4 animate-pulse rounded bg-white/6" />
-                </div>
-              </div>
-              <div className="h-3.5 w-11 animate-pulse rounded bg-white/10" />
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="space-y-4">
-        <div className="h-6 w-32 animate-pulse rounded bg-surface" />
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} className="space-y-3">
-              <div className="aspect-square w-full animate-pulse rounded-lg border border-white/10 bg-surface" />
-              <div className="space-y-1.5">
-                <div className="h-4 w-3/4 animate-pulse rounded bg-surface" />
-                <div className="h-3 w-1/2 animate-pulse rounded bg-surface" />
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
-}
-
 export const ArtistPage = memo(function ArtistPage({
   profile,
   isLoading = false,
+  albumsStatus = 'success',
+  onRetryAlbums,
   currentTrackKey,
   isPlaying,
   likedIds,
@@ -357,10 +318,7 @@ export const ArtistPage = memo(function ArtistPage({
         </div>
       </div>
 
-      {isLoading ? (
-        <ArtistSkeletonSections />
-      ) : (
-        <div className="space-y-10 bg-canvas p-5 sm:p-8">
+      <div className="space-y-10 bg-canvas p-5 sm:p-8">
           {profile.topTracks.length > 0 && (
             <section className="space-y-2.5">
               <h2 className="text-xl font-bold tracking-tight text-white">Só as tops</h2>
@@ -491,6 +449,22 @@ export const ArtistPage = memo(function ArtistPage({
             </section>
           )}
 
+          {uniqueAlbums.length === 0 && (albumsStatus === 'loading' || albumsStatus === 'empty' || albumsStatus === 'error' || albumsStatus === 'timeout') && (
+            <section className="space-y-3 rounded-xl border border-white/10 p-5">
+              <h2 className="text-xl font-bold tracking-tight text-white">Álbuns</h2>
+              {albumsStatus === 'loading' ? (
+                <p className="text-sm text-zinc-400">Carregando discografia…</p>
+              ) : albumsStatus === 'empty' ? (
+                <p className="text-sm text-zinc-400">Nenhum álbum encontrado para este artista.</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="text-sm text-zinc-400">{albumsStatus === 'timeout' ? 'A discografia demorou demais para responder.' : 'Não foi possível carregar os álbuns.'}</p>
+                  <FlowButton type="button" onClick={onRetryAlbums}>Tentar novamente</FlowButton>
+                </div>
+              )}
+            </section>
+          )}
+
           {profile.singles.length > 0 && (
             <section className="space-y-4">
               <h2 className="text-xl font-bold tracking-tight text-white">Singles e EPs</h2>
@@ -583,8 +557,12 @@ export const ArtistPage = memo(function ArtistPage({
               </div>
             </section>
           )}
-        </div>
-      )}
+        {isLoading && (
+          <p className="py-2 text-sm text-zinc-400" role="status">
+            Carregando discografia e informações do artista…
+          </p>
+        )}
+      </div>
     </main>
   );
 });

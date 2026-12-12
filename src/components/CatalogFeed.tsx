@@ -37,6 +37,8 @@ export interface CatalogFeedProps {
   trendingTracks: CatalogTrack[];
   recommendationShelves: RecommendationShelf[];
   recommendedAlbums: RecommendedAlbum[];
+  homeAlbumsStatus?: 'loading' | 'success' | 'empty' | 'error';
+  onRetryHomeAlbums?: () => void;
   searchOverview: CatalogSearchOverview;
   searchTracksLoading?: boolean;
   searchAlbumsLoading?: boolean;
@@ -182,6 +184,8 @@ export const CatalogFeed = memo(function CatalogFeed({
   trendingTracks,
   recommendationShelves,
   recommendedAlbums,
+  homeAlbumsStatus = 'success',
+  onRetryHomeAlbums,
   searchOverview,
   searchTracksLoading = false,
   searchAlbumsLoading = false,
@@ -877,6 +881,15 @@ export const CatalogFeed = memo(function CatalogFeed({
               recommendedTotalPages,
               setRecommendedPage,
             )}
+            {safeAlbums.length === 0 && homeAlbumsStatus !== 'success' && (
+              <section className="rounded-xl border border-white/10 p-5">
+                <h2 className="text-xl font-bold text-white">Álbuns recomendados</h2>
+                <p className="mt-2 text-sm text-zinc-400">
+                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : 'Não foi possível carregar os álbuns recomendados.'}
+                </p>
+                {homeAlbumsStatus === 'error' && <FlowButton type="button" className="mt-3" onClick={onRetryHomeAlbums}>Tentar novamente</FlowButton>}
+              </section>
+            )}
             {renderPaginatedAlbumSection(
               'Radar de descobertas',
               discoveryAlbums,
@@ -933,6 +946,15 @@ export const CatalogFeed = memo(function CatalogFeed({
               activeRecommendedPage,
               recommendedTotalPages,
               setRecommendedPage,
+            )}
+            {safeAlbums.length === 0 && homeAlbumsStatus !== 'success' && (
+              <section className="rounded-xl border border-white/10 p-5">
+                <h2 className="text-xl font-bold text-white">Álbuns recomendados</h2>
+                <p className="mt-2 text-sm text-zinc-400">
+                  {homeAlbumsStatus === 'loading' ? 'Carregando álbuns…' : homeAlbumsStatus === 'empty' ? 'Nenhum álbum recomendado disponível agora.' : 'Não foi possível carregar os álbuns recomendados.'}
+                </p>
+                {homeAlbumsStatus === 'error' && <FlowButton type="button" className="mt-3" onClick={onRetryHomeAlbums}>Tentar novamente</FlowButton>}
+              </section>
             )}
             {renderPaginatedAlbumSection(
               'Radar de descobertas',
