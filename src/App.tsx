@@ -1580,6 +1580,39 @@ export function App() {
     [],
   );
 
+  const trayActionsRef = useRef<Record<string, () => void>>({});
+  useEffect(() => {
+    trayActionsRef.current = {
+      toggle: handleTogglePlayPause,
+      prev: handlePrev,
+      next: () => handleNextRef.current(),
+    };
+  }, [handleTogglePlayPause, handlePrev]);
+
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let showHint = false;
+    const onFocus = () => {
+      if (!showHint) return;
+      showHint = false;
+      localStorage.setItem('listen.trayHint', '1');
+      notify('O Listen continua na bandeja. Para encerrar, use "Sair" no ícone.');
+    };
+    window.addEventListener('focus', onFocus);
+    const unlisten = import('@tauri-apps/api/event').then(({ listen }) =>
+      Promise.all([
+        listen<string>('tray-command', (e) => trayActionsRef.current[e.payload]?.()),
+        listen('tray-hidden', () => {
+          showHint = !localStorage.getItem('listen.trayHint');
+        }),
+      ]),
+    );
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      void unlisten.then((fns) => fns.forEach((fn) => fn()));
+    };
+  }, [notify]);
+
   const handleToggleLike = useCallback(
     async (track: CatalogTrack) => {
       if (track.isLocal) return;
