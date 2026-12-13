@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { Check, Download, ListPlus, Play, X } from 'lucide-react';
+import { AccountSettingsPage } from './components/AccountSettingsPage.tsx';
 import { ArtistPage } from './components/ArtistPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CatalogFeed, type SectionTab } from './components/CatalogFeed.tsx';
@@ -85,6 +87,11 @@ import { setSavedPlaylistCover } from './services/playlistCoverStorage';
 import { getAppElapsedMs, recordPerformance, setPlaybackMetricsActive } from './services/performanceMetrics';
 import { createSearchPerformanceTracker } from './services/searchPerformance';
 import {
+  DEFAULT_ACCOUNT_PREFERENCES,
+  readAccountPreferences,
+  type AccountPreferences,
+} from './services/accountPreferences';
+import {
   extractYouTubeVideoId,
   ListenYouTubeEmbedAdapter,
 } from './services/youtubeEmbedAdapter';
@@ -127,6 +134,14 @@ export function App() {
   const playbackRequestIdRef = useRef(0);
   const audioCacheControllerRef = useRef<AbortController | null>(null);
   const consumedDeepLinkTokensRef = useRef<Set<string>>(new Set());
+
+  const initialAccountPreferences = useMemo(() => {
+    try {
+      return readAccountPreferences();
+    } catch {
+      return DEFAULT_ACCOUNT_PREFERENCES;
+    }
+  }, []);
 
   const playbackManagerRef = useRef<PlaybackManager | null>(null);
   const embedAdapterRef = useRef<ListenYouTubeEmbedAdapter | null>(null);
@@ -192,8 +207,9 @@ export function App() {
   const [duration, setDuration] = useState(0);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
-  const [volume, setVolume] = useState(80);
+  const [volume, setVolume] = useState(initialAccountPreferences.defaultVolume);
   const [muted, setMuted] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(initialAccountPreferences.reduceMotion);
 
   const [section, setSection] = useState<SectionTab>('Tudo');
   const previousSectionRef = useRef(section);
@@ -206,6 +222,7 @@ export function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (previousSectionRef.current !== section) {
@@ -1540,6 +1557,7 @@ export function App() {
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setCurrentUser(null);
+    setAccountSettingsOpen(false);
     setLikedTracks([]);
     setLikedIds(new Set());
     setPlaylists([]);
@@ -1553,6 +1571,14 @@ export function App() {
     setActivePlaylist(null);
     setCreatingPlaylistPage(false);
   }, []);
+
+  const handleAccountPreferencesChange = useCallback(
+    (preferences: AccountPreferences) => {
+      setVolume(preferences.defaultVolume);
+      setReduceMotion(preferences.reduceMotion);
+    },
+    [],
+  );
 
   const trayActionsRef = useRef<Record<string, () => void>>({});
   useEffect(() => {
@@ -1911,11 +1937,12 @@ export function App() {
   ]);
 
   return (
-    <div
-      data-playback-state={playbackState}
-      data-playback-modality={playbackModality}
-      className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white"
-    >
+    <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
+      <div
+        data-playback-state={playbackState}
+        data-playback-modality={playbackModality}
+        className="relative flex h-screen flex-col overflow-hidden bg-canvas text-white"
+      >
       {toast && (
         <div className="fixed right-4 top-15.5 z-50 rounded-lg border border-line bg-surface px-4 py-2.5 text-xs font-medium text-white shadow-lg">
           {toast}
@@ -1940,6 +1967,7 @@ export function App() {
             setIsLoading(false);
           }}
           onHomeClick={() => {
+            setAccountSettingsOpen(false);
             searchRequestIdRef.current += 1;
             artistRequestIdRef.current += 1;
             setSearchQuery('');
@@ -1956,6 +1984,7 @@ export function App() {
             handleSectionChange('Tudo');
           }}
           onOpenLikes={() => {
+            setAccountSettingsOpen(false);
             artistRequestIdRef.current += 1;
             setIsArtistLoading(false);
             setActiveAlbum(null);
@@ -1965,6 +1994,7 @@ export function App() {
             handleSectionChange('Curtidas');
           }}
           onOpenHistory={() => {
+            setAccountSettingsOpen(false);
             artistRequestIdRef.current += 1;
             setIsArtistLoading(false);
             setActiveAlbum(null);
@@ -1974,6 +2004,13 @@ export function App() {
             handleSectionChange('Histórico');
           }}
           onToggleLibrary={() => setLibraryOpen((prev) => !prev)}
+          onOpenAccount={() => {
+            setActiveAlbum(null);
+            setActiveArtist(null);
+            setActivePlaylist(null);
+            setCreatingPlaylistPage(false);
+            setAccountSettingsOpen(true);
+          }}
           onOpenAuth={() => setAuthModalOpen(true)}
           onLogout={handleLogout}
         />
@@ -1985,7 +2022,13 @@ export function App() {
             activeArtist ? '-mt-15.5' : ''
           }`}
         >
-          {activeAlbum ? (
+          {accountSettingsOpen && currentUser ? (
+            <AccountSettingsPage
+              user={currentUser}
+              onLogout={handleLogout}
+              onPreferencesChange={handleAccountPreferencesChange}
+            />
+          ) : activeAlbum ? (
             <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6 sm:p-7">
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
                 <div className="flex min-w-0 flex-1 items-end gap-4.5">
@@ -2395,7 +2438,8 @@ export function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(auth) => void handleAuthenticated(auth)}
       />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }
 
