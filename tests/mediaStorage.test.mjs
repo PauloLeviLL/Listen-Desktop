@@ -568,6 +568,205 @@ test('downloadAvailable=false blocks download with API downloadReason', async ()
   }
 });
 
+test('local yt-dlp download is preferred and skips the API audio command', async () => {
+  const sourceTrack = track('local-ok');
+  let apiDownloadCalls = 0;
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'YOUTUBE EMBED',
+      fromLocalDisk: false,
+      reason: null,
+      downloadAvailable: true,
+      downloadReason: null,
+    },
+    invoke: async (command, args) => {
+      if (command === 'download_track_audio_local') {
+        assert.equal(args.subfolder, null);
+        return {
+          key: listenApi.getTrackKey(sourceTrack),
+          provider: sourceTrack.provider,
+          externalId: sourceTrack.externalId,
+          title: sourceTrack.title,
+          artist: sourceTrack.artist,
+          album: sourceTrack.album,
+          durationSeconds: sourceTrack.durationSeconds,
+          artworkUrl: null,
+          fileName: 'local-ok.mp3',
+          localPath: 'C:/Listen/downloads/local-ok.mp3',
+          sizeBytes: 4096,
+          downloadedAt: 1,
+          validated: true,
+        };
+      }
+      if (command === 'download_track_audio') apiDownloadCalls += 1;
+      return false;
+    },
+  });
+  try {
+    assert.equal(apiDownloadCalls, 0);
+    assert.equal(result.entry.status, 'completed', result.entry.errorMessage ?? 'no error message');
+    assert.equal(result.entry.record?.sizeBytes, 4096);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('missing local yt-dlp falls back to the API audio download command', async () => {
+  const sourceTrack = track('local-fallback');
+  let apiDownloadCalls = 0;
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'YOUTUBE EMBED',
+      fromLocalDisk: false,
+      reason: null,
+      downloadAvailable: true,
+      downloadReason: null,
+    },
+    invoke: async (command) => {
+      if (command === 'download_track_audio_local') {
+        throw new Error('yt-dlp não encontrado nesta máquina.');
+      }
+      if (command === 'download_track_audio') {
+        apiDownloadCalls += 1;
+        return {
+          key: listenApi.getTrackKey(sourceTrack),
+          provider: sourceTrack.provider,
+          externalId: sourceTrack.externalId,
+          title: sourceTrack.title,
+          artist: sourceTrack.artist,
+          album: sourceTrack.album,
+          durationSeconds: sourceTrack.durationSeconds,
+          artworkUrl: null,
+          fileName: 'local-fallback.mp3',
+          localPath: 'C:/Listen/downloads/local-fallback.mp3',
+          sizeBytes: 4096,
+          downloadedAt: 1,
+          validated: true,
+        };
+      }
+      return false;
+    },
+  });
+  try {
+    assert.equal(apiDownloadCalls, 1);
+    assert.equal(result.entry.status, 'completed', result.entry.errorMessage ?? 'no error message');
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('user-cancelled local download does not fall back to the API command', async () => {
+  const sourceTrack = track('local-cancelled');
+  let apiDownloadCalls = 0;
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: true,
+      modality: 'YOUTUBE EMBED',
+      fromLocalDisk: false,
+      reason: null,
+      downloadAvailable: true,
+      downloadReason: null,
+    },
+    invoke: async (command) => {
+      if (command === 'download_track_audio_local') {
+        throw new Error('Download cancelado pelo usuário.');
+      }
+      if (command === 'download_track_audio') apiDownloadCalls += 1;
+      return false;
+    },
+  });
+  try {
+    assert.equal(apiDownloadCalls, 0);
+    assert.equal(result.entry.status, 'error');
+    assert.match(result.entry.errorMessage ?? '', /cancelado/i);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('a failing track does not abort the rest of the download queue', async () => {
+  const badTrack = track('lote-falha');
+  const goodTrack = track('lote-ok');
+  const browser = installBrowserMocks(async (url, init) => {
+    const body = JSON.parse(init?.body ?? '{}');
+    if (body.externalId === badTrack.externalId) {
+      return Response.json(
+        { message: 'Stream bloqueado (403) ou indisponível no servidor Render.' },
+        { status: 502 },
+      );
+    }
+    return Response.json(
+      {
+        provider: body.provider,
+        externalId: body.externalId,
+        available: true,
+        modality: 'YOUTUBE EMBED',
+        fromLocalDisk: false,
+        reason: null,
+        downloadAvailable: true,
+        downloadReason: null,
+      },
+      { status: 200 },
+    );
+  });
+  const manager = new OfflineDownloadManager();
+  try {
+    await manager.initialize();
+    let downloadCalls = 0;
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command, args) => {
+        if (command === 'download_track_audio') {
+          downloadCalls += 1;
+          const downloaded = args.track;
+          return {
+            key: `youtube:${downloaded.externalId}`,
+            provider: downloaded.provider,
+            externalId: downloaded.externalId,
+            title: downloaded.title,
+            artist: downloaded.artist,
+            album: downloaded.album,
+            durationSeconds: downloaded.durationSeconds,
+            artworkUrl: null,
+            fileName: 'ok.mp3',
+            localPath: 'C:/Listen/downloads/ok.mp3',
+            sizeBytes: 4096,
+            downloadedAt: 1,
+            validated: true,
+          };
+        }
+        return false;
+      },
+    };
+    manager.enqueueStandaloneTrack(badTrack, true);
+    manager.enqueueStandaloneTrack(goodTrack, true);
+    const [badEntry, goodEntry] = await Promise.all([
+      waitForEntry(manager, listenApi.getTrackKey(badTrack)),
+      waitForEntry(manager, listenApi.getTrackKey(goodTrack)),
+    ]);
+    assert.equal(badEntry.status, 'error');
+    assert.match(badEntry.errorMessage ?? '', /bloqueado|502/);
+    assert.equal(goodEntry.status, 'completed', goodEntry.errorMessage ?? 'no error message');
+    assert.equal(downloadCalls, 1);
+  } finally {
+    manager.dispose();
+    browser.restore();
+  }
+});
+
 test('availability API failure is surfaced as a technical error without invoking Tauri', async () => {
   let downloadCalls = 0;
   const sourceTrack = track('api-down');
@@ -632,7 +831,7 @@ test('Tauri transfer failure is reported as technical and not as completed', asy
   try {
     assert.equal(result.entry.status, 'error');
     assert.equal(result.entry.errorKind, 'technical');
-    assert.equal(result.entry.errorMessage, 'HTTP 502 do proxy de áudio');
+    assert.match(result.entry.errorMessage, /via API também falhou: HTTP 502 do proxy de áudio/);
     assert.equal(result.entry.percent, null);
   } finally {
     result.manager.dispose();

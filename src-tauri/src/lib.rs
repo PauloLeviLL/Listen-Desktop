@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -312,6 +313,142 @@ fn detect_extension(content_type: Option<&str>, fallback_name: &str) -> String {
     .map(|ext| ext.trim_start_matches('.').to_lowercase())
     .filter(|ext| matches!(ext.as_str(), "mp3" | "m4a" | "webm" | "ogg" | "wav" | "aac"))
     .unwrap_or_else(|| "m4a".to_string())
+}
+
+fn valid_youtube_video_id(value: &str) -> bool {
+  let trimmed = value.trim();
+  trimmed.len() == 11
+    && trimmed
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn youtube_watch_url(video_id: &str) -> Option<String> {
+  let trimmed = video_id.trim();
+  if valid_youtube_video_id(trimmed) {
+    Some(format!("https://www.youtube.com/watch?v={trimmed}"))
+  } else {
+    None
+  }
+}
+
+fn is_mp3_header(bytes: &[u8]) -> bool {
+  (bytes.len() >= 3 && &bytes[..3] == b"ID3")
+    || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+}
+
+fn sanitize_subfolder(raw: Option<&str>) -> Option<String> {
+  let raw = raw?.trim();
+  if raw.is_empty() {
+    return None;
+  }
+  let cleaned = sanitize_stem(raw).trim_matches('.').trim().to_string();
+  if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+    return None;
+  }
+  Some(cleaned.chars().take(80).collect())
+}
+
+fn binary_works(program: &str, prefix_args: &[&str]) -> bool {
+  let mut cmd = Command::new(program);
+  cmd.args(prefix_args)
+    .arg("--version")
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+  let mut child = match cmd.spawn() {
+    Ok(child) => child,
+    Err(_) => return false,
+  };
+  let started = std::time::Instant::now();
+  loop {
+    match child.try_wait() {
+      Ok(Some(status)) => return status.success(),
+      Ok(None) => {
+        if started.elapsed() > Duration::from_secs(5) {
+          let _ = child.kill();
+          let _ = child.wait();
+          return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+      }
+      Err(_) => return false,
+    }
+  }
+}
+
+struct YtDlpCommand {
+  program: String,
+  prefix_args: Vec<String>,
+}
+
+fn resolve_ytdlp_command() -> Option<YtDlpCommand> {
+  if let Ok(path) = std::env::var("LISTEN_YTDLP_PATH") {
+    if !path.trim().is_empty() {
+      return Some(YtDlpCommand {
+        program: path,
+        prefix_args: Vec::new(),
+      });
+    }
+  }
+  for candidate in ["yt-dlp", "yt-dlp.exe"] {
+    if binary_works(candidate, &[]) {
+      return Some(YtDlpCommand {
+        program: candidate.to_string(),
+        prefix_args: Vec::new(),
+      });
+    }
+  }
+  for python in ["python", "py"] {
+    if binary_works(python, &["-m", "yt_dlp"]) {
+      return Some(YtDlpCommand {
+        program: python.to_string(),
+        prefix_args: vec!["-m".to_string(), "yt_dlp".to_string()],
+      });
+    }
+  }
+  None
+}
+
+fn resolve_ffmpeg_program() -> Option<String> {
+  if let Ok(path) = std::env::var("LISTEN_FFMPEG_PATH") {
+    if !path.trim().is_empty() {
+      return Some(path);
+    }
+  }
+  for candidate in ["ffmpeg", "ffmpeg.exe"] {
+    if binary_works(candidate, &[]) {
+      return Some(candidate.to_string());
+    }
+  }
+  None
+}
+
+fn remove_partial_files(dest_dir: &Path, file_prefix: &str) {
+  if let Ok(entries) = fs::read_dir(dest_dir) {
+    for entry in entries.flatten() {
+      let name = entry.file_name().to_string_lossy().to_string();
+      if name.starts_with(file_prefix) && name.ends_with(".part") {
+        let _ = fs::remove_file(entry.path());
+      }
+    }
+  }
+}
+
+fn last_lines(text: &str, max_chars: usize) -> String {
+  let tail: String = text
+    .lines()
+    .rev()
+    .take(4)
+    .collect::<Vec<_>>()
+    .into_iter()
+    .rev()
+    .collect::<Vec<_>>()
+    .join(" | ");
+  if tail.chars().count() > max_chars {
+    tail.chars().skip(tail.chars().count() - max_chars).collect()
+  } else {
+    tail
+  }
 }
 
 fn emit_progress(app: &AppHandle, payload: DownloadProgressEvent) {
@@ -800,6 +937,440 @@ async fn download_track_audio(
   Ok(record)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+struct LocalDownloadTrackInput {
+  download_id: String,
+  provider: String,
+  external_id: String,
+  title: String,
+  artist: String,
+  album: Option<String>,
+  duration_seconds: Option<u32>,
+  artwork_url: Option<String>,
+  stream_url: Option<String>,
+  file_name: Option<String>,
+  subfolder: Option<String>,
+}
+
+#[tauri::command]
+async fn download_track_audio_local(
+  app: AppHandle,
+  state: State<'_, DownloadManagerState>,
+  track: LocalDownloadTrackInput,
+) -> Result<DownloadedTrackRecord, String> {
+  let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+  {
+    let mut map = state
+      .active_tokens
+      .lock()
+      .map_err(|_| "Falha ao registrar controle de download.".to_string())?;
+    map.insert(track.download_id.clone(), cancel_flag.clone());
+  }
+  let active_tokens = state.active_tokens.clone();
+  tauri::async_runtime::spawn_blocking(move || {
+    download_track_audio_local_blocking(app, active_tokens, track, cancel_flag)
+  })
+  .await
+  .map_err(|e| format!("Falha ao executar download local: {e}"))?
+}
+
+fn download_track_audio_local_blocking(
+  app: AppHandle,
+  active_tokens: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+  track: LocalDownloadTrackInput,
+  cancel_flag: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<DownloadedTrackRecord, String> {
+  let key = format!("{}:{}", track.provider.trim(), track.external_id.trim());
+  let cleanup_token = |active_tokens: &Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+                         download_id: &str| {
+    if let Ok(mut map) = active_tokens.lock() {
+      map.remove(download_id);
+    }
+  };
+  let fail_early = |app: &AppHandle,
+                    active_tokens: &Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+                    msg: String,
+                    status: &str|
+   -> String {
+    cleanup_token(active_tokens, &track.download_id);
+    emit_progress(
+      app,
+      DownloadProgressEvent {
+        download_id: track.download_id.clone(),
+        key: key.clone(),
+        status: status.to_string(),
+        bytes_received: 0,
+        total_bytes: None,
+        percent: None,
+        message: Some(msg.clone()),
+        record: None,
+      },
+    );
+    msg
+  };
+
+  let Some(watch_url) = youtube_watch_url(&track.external_id) else {
+    let msg = format!(
+      "ID do YouTube inválido para download local: {}",
+      track.external_id.trim()
+    );
+    return Err(fail_early(&app, &active_tokens, msg, "error"));
+  };
+
+  let Some(ytdlp) = resolve_ytdlp_command() else {
+    let msg = "yt-dlp não encontrado nesta máquina. Instale yt-dlp e FFmpeg \
+               (ex.: winget install yt-dlp.yt-dlp Gyan.FFmpeg) ou defina LISTEN_YTDLP_PATH."
+      .to_string();
+    return Err(fail_early(&app, &active_tokens, msg, "error"));
+  };
+
+  if resolve_ffmpeg_program().is_none() {
+    let msg = "FFmpeg não encontrado nesta máquina (necessário para converter para MP3). \
+               Instale com: winget install Gyan.FFmpeg, ou defina LISTEN_FFMPEG_PATH."
+      .to_string();
+    return Err(fail_early(&app, &active_tokens, msg, "error"));
+  }
+
+  let dir = match downloads_dir(&app) {
+    Ok(d) => d,
+    Err(e) => return Err(fail_early(&app, &active_tokens, e, "error")),
+  };
+  let dest_dir = match sanitize_subfolder(track.subfolder.as_deref()) {
+    Some(subfolder) => {
+      let joined = dir.join(&subfolder);
+      if let Err(e) = fs::create_dir_all(&joined) {
+        return Err(fail_early(
+          &app,
+          &active_tokens,
+          format!("Falha ao criar pasta da coleção: {e}"),
+          "error",
+        ));
+      }
+      joined
+    }
+    None => dir.clone(),
+  };
+
+  let requested_name = track
+    .file_name
+    .clone()
+    .unwrap_or_else(|| format!("{} - {}", track.artist, track.title));
+  let stem = sanitize_stem(
+    Path::new(&requested_name)
+      .file_stem()
+      .and_then(|s| s.to_str())
+      .unwrap_or(&requested_name),
+  );
+  let safe_id = sanitize_stem(&track.external_id);
+  let temp_prefix = format!(
+    "{stem}-{safe_id}-{}",
+    sanitize_stem(&track.download_id)
+  );
+  let produced_path = dest_dir.join(format!("{temp_prefix}.mp3"));
+
+  let fail = |msg: String, status: &str| -> String {
+    remove_partial_files(&dest_dir, &temp_prefix);
+    fail_early(&app, &active_tokens, msg, status)
+  };
+
+  if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+    return Err(fail("Download cancelado pelo usuário.".to_string(), "cancelled"));
+  }
+
+  let mut command = Command::new(&ytdlp.program);
+  command
+    .args(&ytdlp.prefix_args)
+    .args([
+      "--no-warnings",
+      "--no-playlist",
+      "--no-progress",
+      "-f",
+      "bestaudio/best",
+      "-x",
+      "--audio-format",
+      "mp3",
+      "--audio-quality",
+      "192K",
+      "--retries",
+      "2",
+      "--socket-timeout",
+      "15",
+      "-o",
+    ])
+    .arg(dest_dir.join(format!("{temp_prefix}.%(ext)s")).to_string_lossy().to_string())
+    .arg(&watch_url)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+  let mut child = match command.spawn() {
+    Ok(child) => child,
+    Err(e) => {
+      return Err(fail(
+        format!("Falha ao iniciar yt-dlp: {e}"),
+        "error",
+      ));
+    }
+  };
+
+  let mut stdout_pipe = child.stdout.take();
+  let stdout_thread = std::thread::spawn(move || {
+    let mut text = String::new();
+    if let Some(mut pipe) = stdout_pipe.take() {
+      let _ = pipe.read_to_string(&mut text);
+    }
+    text
+  });
+  let mut stderr_pipe = child.stderr.take();
+  let stderr_thread = std::thread::spawn(move || {
+    let mut text = String::new();
+    if let Some(mut pipe) = stderr_pipe.take() {
+      let _ = pipe.read_to_string(&mut text);
+    }
+    text
+  });
+
+  emit_progress(
+    &app,
+    DownloadProgressEvent {
+      download_id: track.download_id.clone(),
+      key: key.clone(),
+      status: "downloading".to_string(),
+      bytes_received: 0,
+      total_bytes: None,
+      percent: Some(0.0),
+      message: None,
+      record: None,
+    },
+  );
+
+  let started = std::time::Instant::now();
+  let timeout = Duration::from_secs(600);
+  let status = loop {
+    if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+      let _ = child.kill();
+      let _ = child.wait();
+      let _ = stdout_thread.join();
+      let _ = stderr_thread.join();
+      return Err(fail(
+        "Download cancelado pelo usuário.".to_string(),
+        "cancelled",
+      ));
+    }
+    match child.try_wait() {
+      Ok(Some(status)) => break status,
+      Ok(None) => {
+        if started.elapsed() > timeout {
+          let _ = child.kill();
+          let _ = child.wait();
+          let _ = stdout_thread.join();
+          let _ = stderr_thread.join();
+          return Err(fail(
+            "Download local excedeu o tempo limite (10 min).".to_string(),
+            "error",
+          ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+      }
+      Err(e) => {
+        let _ = child.kill();
+        let _ = stdout_thread.join();
+        let _ = stderr_thread.join();
+        return Err(fail(
+          format!("Falha ao aguardar yt-dlp: {e}"),
+          "error",
+        ));
+      }
+    }
+  };
+
+  let stderr_text = stderr_thread.join().unwrap_or_default();
+  let _stdout_text = stdout_thread.join().unwrap_or_default();
+
+  if !status.success() {
+    let detail = last_lines(&stderr_text, 500);
+    let msg = if detail.is_empty() {
+      format!("yt-dlp falhou (exit {:?}).", status.code())
+    } else {
+      format!("yt-dlp falhou (exit {:?}): {}", status.code(), detail)
+    };
+    return Err(fail(msg, "error"));
+  }
+
+  let produced_len = match fs::metadata(&produced_path) {
+    Ok(m) => m.len(),
+    Err(_) => {
+      return Err(fail(
+        "yt-dlp concluiu sem gerar o arquivo MP3 esperado.".to_string(),
+        "error",
+      ));
+    }
+  };
+  let header_ok = File::open(&produced_path)
+    .and_then(|mut file| {
+      let mut header = [0u8; 3];
+      file.read_exact(&mut header)?;
+      Ok(is_mp3_header(&header))
+    })
+    .unwrap_or(false);
+  if produced_len < 1024 || !header_ok {
+    let _ = fs::remove_file(&produced_path);
+    return Err(fail(
+      "Arquivo MP3 inválido ou incompleto após a conversão.".to_string(),
+      "error",
+    ));
+  }
+
+  let final_file_name = format!("{stem}-{safe_id}.mp3");
+  let target_path = dest_dir.join(&final_file_name);
+
+  let _manifest_guard = match MANIFEST_LOCK.lock() {
+    Ok(guard) => guard,
+    Err(_) => {
+      return Err(fail(
+        "Falha ao proteger manifesto offline.".to_string(),
+        "error",
+      ));
+    }
+  };
+  let backup_path = dest_dir.join(format!("{}.previous", final_file_name));
+  let had_previous = target_path.exists();
+  if had_previous {
+    let _ = fs::remove_file(&backup_path);
+    if let Err(e) = fs::rename(&target_path, &backup_path) {
+      return Err(fail(
+        format!("Falha ao preservar download existente: {e}"),
+        "error",
+      ));
+    }
+  }
+  if let Err(e) = fs::rename(&produced_path, &target_path) {
+    if had_previous {
+      let _ = fs::rename(&backup_path, &target_path);
+    }
+    return Err(fail(
+      format!("Falha ao promover arquivo para o destino final: {e}"),
+      "error",
+    ));
+  }
+
+  let final_len = match fs::metadata(&target_path) {
+    Ok(m) if m.len() >= 1024 => m.len(),
+    _ => {
+      let _ = fs::remove_file(&target_path);
+      if had_previous {
+        let _ = fs::rename(&backup_path, &target_path);
+      }
+      cleanup_token(&active_tokens, &track.download_id);
+      let msg = "Falha na validação final do arquivo salvo.".to_string();
+      emit_progress(
+        &app,
+        DownloadProgressEvent {
+          download_id: track.download_id,
+          key,
+          status: "error".to_string(),
+          bytes_received: 0,
+          total_bytes: None,
+          percent: None,
+          message: Some(msg.clone()),
+          record: None,
+        },
+      );
+      return Err(msg);
+    }
+  };
+
+  let record = DownloadedTrackRecord {
+    key: key.clone(),
+    provider: track.provider.trim().to_string(),
+    external_id: track.external_id.trim().to_string(),
+    title: track.title.trim().to_string(),
+    artist: track.artist.trim().to_string(),
+    album: track
+      .album
+      .unwrap_or_else(|| "Downloads Offline".to_string())
+      .trim()
+      .to_string(),
+    duration_seconds: track.duration_seconds.unwrap_or(0),
+    artwork_url: track.artwork_url,
+    file_name: final_file_name,
+    local_path: target_path.to_string_lossy().to_string(),
+    size_bytes: final_len,
+    downloaded_at: now_epoch_seconds(),
+    validated: true,
+  };
+
+  let mut records = match read_manifest_records(&dir) {
+    Ok(records) => records,
+    Err(error) => {
+      let _ = fs::remove_file(&target_path);
+      if had_previous {
+        let _ = fs::rename(&backup_path, &target_path);
+      }
+      cleanup_token(&active_tokens, &track.download_id);
+      emit_progress(
+        &app,
+        DownloadProgressEvent {
+          download_id: track.download_id,
+          key,
+          status: "error".to_string(),
+          bytes_received: final_len,
+          total_bytes: None,
+          percent: None,
+          message: Some(error.clone()),
+          record: None,
+        },
+      );
+      return Err(error);
+    }
+  };
+  records.retain(|r| r.key != key);
+  records.insert(0, record.clone());
+  if let Err(e) = write_manifest_atomic_unlocked(&dir, &records) {
+    let _ = fs::remove_file(&target_path);
+    if had_previous {
+      let _ = fs::rename(&backup_path, &target_path);
+    }
+    cleanup_token(&active_tokens, &track.download_id);
+    emit_progress(
+      &app,
+      DownloadProgressEvent {
+        download_id: track.download_id,
+        key,
+        status: "error".to_string(),
+        bytes_received: final_len,
+        total_bytes: None,
+        percent: None,
+        message: Some(e.clone()),
+        record: None,
+      },
+    );
+    return Err(e);
+  }
+  if had_previous {
+    let _ = fs::remove_file(&backup_path);
+  }
+  drop(_manifest_guard);
+
+  cleanup_token(&active_tokens, &track.download_id);
+  emit_progress(
+    &app,
+    DownloadProgressEvent {
+      download_id: track.download_id,
+      key,
+      status: "completed".to_string(),
+      bytes_received: final_len,
+      total_bytes: Some(final_len),
+      percent: Some(100.0),
+      message: None,
+      record: Some(record.clone()),
+    },
+  );
+
+  Ok(record)
+}
+
 #[tauri::command]
 fn list_downloaded_tracks(
   app: AppHandle,
@@ -875,6 +1446,42 @@ mod download_storage_tests {
   }
 
   #[test]
+  #[test]
+  fn youtube_video_id_validation_is_strict() {
+    assert!(valid_youtube_video_id("dQw4w9WgXcQ"));
+    assert!(!valid_youtube_video_id("dQw4w9WgXc"));
+    assert!(!valid_youtube_video_id("dQw4w9WgXcQQ"));
+    assert!(!valid_youtube_video_id("dQw4w9WgXc?"));
+    assert!(!valid_youtube_video_id("-oProxyCommand"));
+    assert_eq!(
+      youtube_watch_url("dQw4w9WgXcQ").unwrap(),
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    );
+    assert!(youtube_watch_url("x").is_none());
+  }
+
+  #[test]
+  fn mp3_header_detection() {
+    assert!(is_mp3_header(b"ID3\x04"));
+    assert!(is_mp3_header(&[0xFF, 0xFB, 0x90]));
+    assert!(!is_mp3_header(b"<!DOCTYPE html>"));
+    assert!(!is_mp3_header(&[0xFF]));
+    assert!(!is_mp3_header(&[]));
+  }
+
+  #[test]
+  fn subfolder_sanitization_blocks_traversal() {
+    assert_eq!(
+      sanitize_subfolder(Some("Minha Playlist")).unwrap(),
+      "Minha Playlist"
+    );
+    assert_eq!(sanitize_subfolder(Some("../fora")).unwrap(), "fora");
+    assert_eq!(sanitize_subfolder(Some("..")), None);
+    assert_eq!(sanitize_subfolder(Some(".")), None);
+    assert_eq!(sanitize_subfolder(None), None);
+    assert_eq!(sanitize_subfolder(Some("   ")), None);
+  }
+
   fn manifest_replacement_preserves_valid_data_and_concurrent_writes_remain_valid() {
     let dir = test_dir("manifest");
     write_manifest_atomic(&dir, &[record("initial")]).unwrap();
@@ -1108,6 +1715,7 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       download_track_audio,
+      download_track_audio_local,
       cancel_track_download,
       list_downloaded_tracks,
       read_downloaded_track_bytes,

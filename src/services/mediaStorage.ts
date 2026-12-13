@@ -468,6 +468,7 @@ export async function downloadTrackToDevice(
   options?: {
     downloadId?: string;
     signal?: AbortSignal;
+    subfolder?: string | null;
   },
 ): Promise<{
   mode: 'tauri' | 'browser';
@@ -486,7 +487,7 @@ export async function downloadTrackToDevice(
 
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
-    const record = await invoke<DownloadedTrackRecord>('download_track_audio', {
+    const payload = {
       track: {
         downloadId,
         provider: track.provider,
@@ -499,20 +500,55 @@ export async function downloadTrackToDevice(
         streamUrl: downloadUrl,
         fileName,
       },
-    });
+    };
+    const validateRecord = (
+      record: DownloadedTrackRecord | null,
+    ): DownloadedTrackRecord => {
+      if (
+        !record ||
+        record.validated !== true ||
+        !Number.isSafeInteger(record.sizeBytes) ||
+        record.sizeBytes < 1024 ||
+        record.key !== getTrackKey(track) ||
+        record.provider !== track.provider ||
+        record.externalId !== track.externalId ||
+        !record.fileName?.trim() ||
+        !record.localPath?.trim()
+      ) {
+        throw new Error('Arquivo de áudio inválido ou incompleto.');
+      }
+      return record;
+    };
 
-    if (
-      !record ||
-      record.validated !== true ||
-      !Number.isSafeInteger(record.sizeBytes) ||
-      record.sizeBytes < 1024 ||
-      record.key !== getTrackKey(track) ||
-      record.provider !== track.provider ||
-      record.externalId !== track.externalId ||
-      !record.fileName?.trim() ||
-      !record.localPath?.trim()
-    ) {
-      throw new Error('Arquivo de áudio inválido ou incompleto.');
+    let record: DownloadedTrackRecord;
+    try {
+      // Preferencial nesta máquina: yt-dlp + FFmpeg locais (IP residencial),
+      // convertido para MP3 192 kbps pelo comando Rust dedicado.
+      record = validateRecord(
+        await invoke<DownloadedTrackRecord>('download_track_audio_local', {
+          ...payload,
+          subfolder: options?.subfolder ?? null,
+        }),
+      );
+    } catch (localError) {
+      const localFailure =
+        localError instanceof Error ? localError.message : String(localError);
+      // Cancelamento do usuário cancela de verdade: sem fallback silencioso.
+      if (/cancelado/i.test(localFailure)) {
+        throw localError;
+      }
+      try {
+        record = validateRecord(
+          await invoke<DownloadedTrackRecord>('download_track_audio', payload),
+        );
+      } catch (apiError) {
+        const apiFailure =
+          apiError instanceof Error ? apiError.message : String(apiError);
+        throw new Error(
+          `Download local falhou (${localFailure}); via API também falhou: ${apiFailure}`,
+          { cause: apiError },
+        );
+      }
     }
 
     const index = readDownloadIndex();

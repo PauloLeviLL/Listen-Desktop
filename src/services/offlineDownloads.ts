@@ -788,9 +788,13 @@ export class OfflineDownloadManager {
         return;
       }
 
+      const collection = [...this.collections.values()].find((candidate) =>
+        candidate.trackKeys.includes(key),
+      );
       const result = await downloadTrackToDevice(track, {
         downloadId,
         signal,
+        subfolder: collection?.title ?? null,
       });
 
       const currentEntry = this.trackEntries.get(key);
