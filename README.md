@@ -13,7 +13,6 @@ Aplicação desktop e web do **Listen**, construída com **React**, **TypeScript
 - `public/listen-logo.png` e `public/favicon.svg` — Identidade visual estática do aplicativo.
 - `.env.example` — Modelo de variáveis públicas do frontend (nunca coloque segredos aqui).
 - `src/App.tsx` — Estado principal da aplicação, reprodução, fila, histórico, curtidas, playlists, sessão, busca SSE e letras.
-- `src/hooks/useAudioEngine.ts` e `src/hooks/useListenPlayer.ts` — Controle de áudio e estado do player.
 - `src/services/listenApi.ts` e `src/services/playlistCoverStorage.ts` — Comunicação com a API e armazenamento local de capas de playlist.
 - `src/components/` — Telas e componentes de domínio (`TopBar`, `CatalogFeed`, `ArtistPage`, `PlaylistStudioPage`, `NowPlayingPanel`, `PlayerBar`, `LibraryDock`, `AuthModal`, `ListenLogo`, `HeroAurora`, `IconButton`).
 - `src/components/ui/` — Componentes visuais e animações (`auth-page`, `dock`, `flow-button`, `icon-button`, `menu`, `warp-gradient`).
