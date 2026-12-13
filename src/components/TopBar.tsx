@@ -10,13 +10,13 @@ import {
   LogOut,
   Search,
   Settings,
-  X,
 } from 'lucide-react';
 import type { AuthUser } from '../services/listenApi.ts';
 import { ListenLogo } from './ListenLogo.tsx';
 import { FlowButton } from './ui/flow-button.tsx';
 import { IconButton } from './ui/icon-button.tsx';
 import { UserProfileSidebar, type NavItem } from './ui/menu.tsx';
+import { ExpandingSearch } from './ui/expanding-search.tsx';
 
 export interface TopBarProps {
   searchQuery: string;
@@ -159,39 +159,24 @@ export function TopBar({
           <Home className="size-4.5" />
         </IconButton>
 
-        <div className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-full border border-white/10 bg-surface px-4 transition-colors focus-within:border-white/30">
-          <Search className="size-4.5 shrink-0 text-zinc-400" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="O que você quer ouvir?"
-            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-zinc-500 outline-none"
-          />
-          {searchQuery ? (
-            <IconButton
-              label="Limpar busca"
-              size="sm"
-              onClick={onClearSearch}
-              className="size-7"
-            >
-              <X className="size-4" />
-            </IconButton>
-          ) : (
-            <kbd className="hidden rounded border border-white/10 bg-black/40 px-2 py-0.5 text-2xs font-medium text-zinc-400 md:inline">
-              Ctrl K
-            </kbd>
-          )}
-          <IconButton
-            label="Explorar"
-            size="sm"
-            onClick={() => searchInputRef.current?.focus()}
-            className="size-7"
-          >
-            <Compass className="size-4" />
-          </IconButton>
-        </div>
+        <ExpandingSearch
+          value={searchQuery}
+          inputRef={searchInputRef}
+          onChange={onSearchChange}
+          onClear={onClearSearch}
+          label="Abrir busca"
+          placeholder="O que você quer ouvir?"
+          shortcut="/"
+        />
+
+        <IconButton
+          label="Explorar"
+          size="sm"
+          onClick={() => searchInputRef.current?.focus()}
+          className="size-7"
+        >
+          <Compass className="size-4" />
+        </IconButton>
       </div>
 
       <div ref={menuRef} className="relative flex shrink-0 items-center gap-2">
