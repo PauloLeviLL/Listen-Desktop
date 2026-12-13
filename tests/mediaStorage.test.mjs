@@ -489,9 +489,9 @@ test('authorized direct source reaches Tauri and only completes with a validated
   }
 });
 
-test('YouTube Embed is reported as unsupported and never reaches Tauri audio download', async () => {
+test('YOUTUBE EMBED with downloadAvailable=true reaches Tauri audio download', async () => {
   let downloadCalls = 0;
-  const sourceTrack = track('embed-only');
+  const sourceTrack = track('embed-eligible');
   const result = await runManagerDownload({
     track: sourceTrack,
     availability: {
@@ -501,6 +501,56 @@ test('YouTube Embed is reported as unsupported and never reaches Tauri audio dow
       modality: 'YOUTUBE EMBED',
       fromLocalDisk: false,
       reason: null,
+      downloadAvailable: true,
+      downloadReason: null,
+    },
+    invoke: async (command, args) => {
+      if (command === 'download_track_audio') {
+        downloadCalls += 1;
+        assert.match(args.track.streamUrl, /download=1$/);
+        return {
+          key: 'youtube:embed-eligible',
+          provider: sourceTrack.provider,
+          externalId: sourceTrack.externalId,
+          title: sourceTrack.title,
+          artist: sourceTrack.artist,
+          album: sourceTrack.album,
+          durationSeconds: sourceTrack.durationSeconds,
+          artworkUrl: null,
+          fileName: 'embed-eligible.mp3',
+          localPath: 'C:/Listen/downloads/embed-eligible.mp3',
+          sizeBytes: 4096,
+          downloadedAt: 1,
+          validated: true,
+        };
+      }
+      return false;
+    },
+  });
+  try {
+    assert.equal(downloadCalls, 1);
+    assert.equal(result.entry.status, 'completed', result.entry.errorMessage ?? 'no error message');
+    assert.equal(result.entry.record?.sizeBytes, 4096);
+  } finally {
+    result.manager.dispose();
+    result.browser.restore();
+  }
+});
+
+test('downloadAvailable=false blocks download with API downloadReason', async () => {
+  let downloadCalls = 0;
+  const sourceTrack = track('download-blocked');
+  const result = await runManagerDownload({
+    track: sourceTrack,
+    availability: {
+      provider: sourceTrack.provider,
+      externalId: sourceTrack.externalId,
+      available: false,
+      modality: 'UNAVAILABLE',
+      fromLocalDisk: false,
+      reason: 'A fonte atual não possui autorização offline confirmada.',
+      downloadAvailable: false,
+      downloadReason: 'A fonte atual não possui autorização offline confirmada.',
     },
     invoke: async (command) => {
       if (command === 'download_track_audio') downloadCalls += 1;
@@ -511,7 +561,7 @@ test('YouTube Embed is reported as unsupported and never reaches Tauri audio dow
     assert.equal(downloadCalls, 0);
     assert.equal(result.entry.status, 'error');
     assert.equal(result.entry.errorKind, 'unsupported');
-    assert.match(result.entry.errorMessage, /YouTube Embed/);
+    assert.match(result.entry.errorMessage, /autorização offline/);
   } finally {
     result.manager.dispose();
     result.browser.restore();

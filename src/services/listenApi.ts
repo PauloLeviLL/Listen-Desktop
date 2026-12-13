@@ -13,6 +13,8 @@ export interface TrackAvailabilityResponse {
   modality: PlaybackModality;
   fromLocalDisk?: boolean;
   reason?: string;
+  downloadAvailable?: boolean;
+  downloadReason?: string | null;
 }
 
 export interface PlaybackResolutionResponse {
@@ -24,6 +26,8 @@ export interface PlaybackResolutionResponse {
   embedVideoId?: string | null;
   expiresAtUtc?: string | null;
   reason?: string | null;
+  downloadAvailable?: boolean;
+  downloadReason?: string | null;
 }
 
 export interface CatalogTrack {
@@ -463,6 +467,10 @@ export async function checkRemoteTrackAvailability(
     data.externalId.trim() !== track.externalId.trim() ||
     (data.reason !== undefined && data.reason !== null && typeof data.reason !== 'string') ||
     (data.fromLocalDisk !== undefined && typeof data.fromLocalDisk !== 'boolean') ||
+    (data.downloadAvailable !== undefined && typeof data.downloadAvailable !== 'boolean') ||
+    (data.downloadReason !== undefined &&
+      data.downloadReason !== null &&
+      typeof data.downloadReason !== 'string') ||
     (data.available && data.modality === 'UNAVAILABLE') ||
     (!data.available && data.modality === 'LICENSED STREAM')
   ) {

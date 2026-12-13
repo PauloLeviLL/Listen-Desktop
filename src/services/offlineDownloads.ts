@@ -4,6 +4,7 @@ import {
   type CatalogTrack,
   type PlaylistDetail,
   type RecommendedAlbum,
+  type TrackAvailabilityResponse,
 } from './listenApi';
 import {
   cancelActiveTrackDownload,
@@ -83,6 +84,54 @@ interface PersistedOfflineState {
   standaloneTrackKeys: string[];
   trackEntries: Record<string, TrackDownloadEntry>;
   collections: Record<string, OfflineCollectionEntry>;
+}
+
+export interface DownloadEligibility {
+  eligible: boolean;
+  reason: string | null;
+}
+
+// Decisão de elegibilidade de download offline a partir da resposta da API.
+// Contrato novo: a API declara explicitamente downloadAvailable/downloadReason
+// (sem alterar modality, que segue governando a reprodução online).
+// Fallback retrocompatível para APIs antigas sem o novo campo: faixa disponível
+// via LICENSED STREAM ou YOUTUBE EMBED pode ser baixada pelo proxy de stream.
+export function resolveDownloadEligibility(
+  availability: TrackAvailabilityResponse | null,
+): DownloadEligibility {
+  if (!availability) {
+    return {
+      eligible: false,
+      reason: 'A API não confirmou se esta faixa pode ser baixada offline.',
+    };
+  }
+
+  if (typeof availability.downloadAvailable === 'boolean') {
+    if (availability.downloadAvailable) {
+      return { eligible: true, reason: null };
+    }
+    return {
+      eligible: false,
+      reason:
+        availability.downloadReason ||
+        availability.reason ||
+        'A fonte atual não permite o download para reprodução offline.',
+    };
+  }
+
+  const legacyEligible =
+    availability.available &&
+    (availability.modality === 'LICENSED STREAM' ||
+      availability.modality === 'YOUTUBE EMBED');
+  if (legacyEligible) {
+    return { eligible: true, reason: null };
+  }
+  return {
+    eligible: false,
+    reason:
+      availability.reason ||
+      'A fonte atual não permite o download para reprodução offline.',
+  };
 }
 
 const MAX_CONCURRENT_DOWNLOADS = 2;
@@ -728,20 +777,13 @@ export class OfflineDownloadManager {
       if (!availability) {
         throw new Error('A API não confirmou se esta faixa pode ser baixada offline.');
       }
-      if (availability.modality === 'YOUTUBE EMBED') {
+      const eligibility = resolveDownloadEligibility(availability);
+      if (!eligibility.eligible) {
         this.markTrackUnsupported(
           key,
           downloadId,
-          availability.reason ||
-            'Esta faixa só está disponível por YouTube Embed e não pode ser baixada para reprodução offline.',
-        );
-        return;
-      }
-      if (!availability.available || availability.modality !== 'LICENSED STREAM') {
-        this.markTrackUnsupported(
-          key,
-          downloadId,
-          availability.reason || 'A fonte atual não permite o download para reprodução offline.',
+          eligibility.reason ||
+            'A fonte atual não permite o download para reprodução offline.',
         );
         return;
       }
