@@ -1,3 +1,4 @@
+import { SleepTimer } from './SleepTimer';
 import type { CSSProperties } from 'react';
 import {
   Heart,
@@ -227,6 +228,7 @@ export function PlayerBar({
           >
             <MicVocal className="size-4.5" />
           </IconButton>
+          <SleepTimer isPlaying={isPlaying} onPause={onTogglePlayPause} />
           <IconButton
             label="Fila de reprodução"
             size="md"

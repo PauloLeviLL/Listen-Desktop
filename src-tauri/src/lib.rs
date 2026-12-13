@@ -111,7 +111,7 @@ fn read_manifest_records(dir: &Path) -> Result<Vec<DownloadedTrackRecord>, Strin
     Err(error) => return Err(format!("Falha ao ler manifest.json: {error}")),
   };
   serde_json::from_str::<Vec<DownloadedTrackRecord>>(&content)
-    .map_err(|error| format!("Manifesto offline invÃ¡lido; downloads preservados: {error}"))
+    .map_err(|error| format!("Manifesto offline inválido; downloads preservados: {error}"))
 }
 
 struct TempPathCleanup(PathBuf);
@@ -1007,9 +1007,7 @@ fn write_offline_library_state(app: AppHandle, json: String) -> Result<(), Strin
     f.flush()
       .map_err(|e| format!("Falha ao dar flush na biblioteca offline: {e}"))?;
   }
-  if final_path.exists() {
-    let _ = fs::remove_file(&final_path);
-  }
+  // rename já substitui o destino; apagar antes abria uma janela de perda de dados.
   fs::rename(&tmp_path, &final_path)
     .map_err(|e| format!("Falha ao salvar biblioteca offline: {e}"))?;
   Ok(())
