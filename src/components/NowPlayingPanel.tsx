@@ -422,12 +422,34 @@ export function NowPlayingPanel({
                   )}
                   {trackRadioState?.status === 'empty' && automaticQueue.length === 0 && (
                     <p className="px-2 py-2 text-xs text-zinc-400">
-                      Nenhuma nova recomendação disponível para esta faixa.
+                      Não houve novas recomendações nesta etapa. A rádio ainda pode continuar buscando.
+                    </p>
+                  )}
+                  {trackRadioState?.status === 'exhausted' && automaticQueue.length === 0 && (
+                    <p className="px-2 py-2 text-xs text-zinc-400">
+                      Não há mais candidatos validados nesta sessão de descoberta.
+                    </p>
+                  )}
+                  {trackRadioState?.status === 'unavailable' && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-zinc-400">
+                      <span>{automaticQueue.length > 0
+                        ? 'O provedor está temporariamente indisponível. As faixas já enfileiradas continuam disponíveis.'
+                        : 'O provedor está temporariamente indisponível.'}</span>
+                      {onRetryTrackRadio && (
+                        <button type="button" onClick={onRetryTrackRadio} className="shrink-0 font-medium text-white hover:underline">
+                          Tentar novamente
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {trackRadioState?.status === 'not-found' && automaticQueue.length === 0 && (
+                    <p className="px-2 py-2 text-xs text-zinc-400">
+                      Não foi possível identificar a faixa-semente no provedor.
                     </p>
                   )}
                   {trackRadioState?.status === 'error' && (
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-zinc-400">
-                      <span>Falha temporária ao carregar recomendações.</span>
+                      <span>Falha ao carregar recomendações.</span>
                       {onRetryTrackRadio && (
                         <button
                           type="button"

@@ -1,13 +1,18 @@
-import { getTrackRecommendations, getTrackKey } from './listenApi';
+import {
+  getTrackRecommendations,
+  getTrackKey,
+  TrackRadioSeedNotFoundError,
+  TrackRadioTemporarilyUnavailableError,
+} from './listenApi';
 import type { CatalogTrack } from './listenApi';
 import type { QueueManager } from './queueManager';
 
 export interface TrackRadioLoadResult {
-  status: 'loaded' | 'stale' | 'error' | 'skipped' | 'cancelled';
+  status: 'loaded' | 'stale' | 'error' | 'unavailable' | 'not-found' | 'skipped' | 'cancelled';
   added: number;
 }
 
-export type TrackRadioUiStatus = 'idle' | 'loading' | 'loaded' | 'empty' | 'error';
+export type TrackRadioUiStatus = 'idle' | 'loading' | 'loaded' | 'empty' | 'exhausted' | 'unavailable' | 'not-found' | 'error';
 
 export interface TrackRadioUiState {
   status: TrackRadioUiStatus;
@@ -15,6 +20,13 @@ export interface TrackRadioUiState {
 }
 
 let nextTrackRadioRequestId = 0;
+let nextTrackRadioSessionId = 0;
+
+function createTrackRadioSessionId(): string {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const suffix = (++nextTrackRadioSessionId).toString(16).padStart(12, '0');
+  return `00000000-0000-4000-8000-${suffix}`;
+}
 
 function isUsableRecommendation(track: CatalogTrack | null | undefined): track is CatalogTrack {
   return Boolean(
@@ -34,6 +46,8 @@ export class TrackRadioLoader {
   private loading = false;
   private inFlightCompletion: Promise<void> | null = null;
   private sessionKey: string | null = null;
+  private sessionId = createTrackRadioSessionId();
+  private providerUnavailable = false;
   private inFlightSeedKey: string | null = null;
   private hasMoreBySeed = new Map<string, boolean>();
   private delivered: Set<string> = new Set();
@@ -89,6 +103,8 @@ export class TrackRadioLoader {
 
   beginPlaybackSession(track: CatalogTrack): void {
     this.cancel();
+    this.sessionId = createTrackRadioSessionId();
+    this.providerUnavailable = false;
     this.rejected.clear();
     this.played = new Set([getTrackKey(track)]);
     this.delivered = new Set([getTrackKey(track)]);
@@ -126,6 +142,11 @@ export class TrackRadioLoader {
     const requestId = globalThis.crypto?.randomUUID?.() ?? `track-radio-${++nextTrackRadioRequestId}`;
     if (!currentTrack) {
       console.info('[TrackRadio] load skipped', { requestId, reason: 'no-current-track' });
+      return { status: 'skipped', added: 0 };
+    }
+
+    if (this.providerUnavailable) {
+      console.info('[TrackRadio] load skipped', { requestId, reason: 'provider-temporarily-unavailable' });
       return { status: 'skipped', added: 0 };
     }
 
@@ -169,10 +190,12 @@ export class TrackRadioLoader {
     this.inFlightSeedKey = seedKey;
     const version = ++this.currentVersion;
 
-    const existingAuto = manager.snapshot().auto;
+    const requestQueue = manager.snapshot();
+    const existingAuto = requestQueue.auto;
     const exclude = [
       getTrackKey(currentTrack),
       ...existingAuto.map((t) => getTrackKey(t)),
+      ...requestQueue.manual.map((t) => getTrackKey(t)),
       ...this.delivered,
       ...this.rejected,
       ...this.played,
@@ -199,11 +222,13 @@ export class TrackRadioLoader {
       refill,
     });
     try {
-      const response = await getTrackRecommendations(currentTrack.provider, currentTrack.externalId, 20, exclude, false, controller.signal, requestId);
+      const response = await getTrackRecommendations(currentTrack.provider, currentTrack.externalId, 20, exclude, false,
+        controller.signal, requestId, this.sessionId);
       if (version !== this.currentVersion) {
         console.info('[TrackRadio] response discarded', { requestId, seed: seedKey, reason: 'stale-seed-response' });
         return { status: 'stale', added: 0 };
       }
+      this.sessionId = response.sessionId ?? this.sessionId;
       if (isUsableRecommendation(response.seed)
         && getTrackKey(response.seed) === seedKey
         && (response.seed.artist !== currentTrack.artist || response.seed.title !== currentTrack.title)) {
@@ -217,6 +242,7 @@ export class TrackRadioLoader {
         duplicate: 0,
         seedCandidate: 0,
         alreadyAutomatic: 0,
+        alreadyManual: 0,
         alreadyDelivered: 0,
         alreadyPlayed: 0,
         playbackRejected: 0,
@@ -243,36 +269,49 @@ export class TrackRadioLoader {
         if (responseKeys.has(key)) return discard('duplicate', 'duplicate-in-api-response');
         responseKeys.add(key);
         if (key === seedKey) return discard('seedCandidate', 'seed-track');
-        if (existingAuto.some((e) => getTrackKey(e) === key)) return discard('alreadyAutomatic', 'already-in-auto-queue');
+        const currentQueue = manager.snapshot();
+        if (currentQueue.auto.some((e) => getTrackKey(e) === key)) return discard('alreadyAutomatic', 'already-in-auto-queue');
+        if (currentQueue.manual.some((e) => getTrackKey(e) === key)) return discard('alreadyManual', 'already-in-manual-queue');
         if (this.delivered.has(key)) return discard('alreadyDelivered', 'already-delivered-this-session');
         if (this.played.has(key)) return discard('alreadyPlayed', 'already-played-this-session');
         if (this.isRejected(r)) return discard('playbackRejected', 'playback-rejected-this-session');
         return true;
       });
       recs.forEach((r) => this.delivered.add(getTrackKey(r)));
-      const merged = [...existingAuto, ...recs];
+      const autoBeforeMerge = manager.snapshot().auto;
+      const merged = [...autoBeforeMerge, ...recs];
       manager.setAuto(merged);
       onQueueChanged?.();
       const updatedQueue = manager.snapshot();
-      const beforeKeys = new Set(existingAuto.map((track) => getTrackKey(track)));
+      const beforeKeys = new Set(autoBeforeMerge.map((track) => getTrackKey(track)));
       const actuallyAdded = updatedQueue.auto.filter((track) => !beforeKeys.has(getTrackKey(track))).length;
       const afterKeys = new Set(updatedQueue.auto.map((track) => getTrackKey(track)));
       console.info('[Queue.auto] mutation', {
         operation: 'setAuto',
         reason: refill ? 'track-radio-refill' : 'track-radio-initial-load',
-        beforeCount: existingAuto.length,
+        beforeCount: autoBeforeMerge.length,
         afterCount: updatedQueue.auto.length,
         affectedIds: [...new Set([...beforeKeys, ...afterKeys])]
           .filter((key) => beforeKeys.has(key) !== afterKeys.has(key)),
         currentTrack: seedKey,
         currentTrackOrigin: 'track-radio-loader',
       });
-      const hasMoreForSeed = response.hasMore && recs.length > 0;
+      const hasMoreForSeed = response.hasMore || response.hasCandidatesToProcess === true;
+      if (response.temporarilyUnavailable) {
+        this.providerUnavailable = true;
+        this.hasMoreBySeed.delete(seedKey);
+      }
+      else this.hasMoreBySeed.set(seedKey, hasMoreForSeed);
       this.requestedSeeds.add(seedKey);
-      this.hasMoreBySeed.set(seedKey, hasMoreForSeed);
+      if (recs.length === 0 && response.hasCandidatesToProcess && !response.temporarilyUnavailable
+        && !this.pendingLoad) {
+        this.pendingLoad = { track: currentTrack, manager, refill: true, onQueueChanged, onSeedResolved, version };
+      }
       const hasPendingSwap = Boolean(this.pendingLoad && this.pendingLoad.version === this.currentVersion);
       if (!hasPendingSwap) {
-        this.setUiState(updatedQueue.auto.length > 0 ? 'loaded' : 'empty', seedKey);
+        this.setUiState(response.temporarilyUnavailable ? 'unavailable'
+          : updatedQueue.auto.length > 0 ? 'loaded'
+          : hasMoreForSeed ? 'empty' : 'exhausted', seedKey);
       }
       console.info('[TrackRadio] loaded', {
         requestId,
@@ -286,7 +325,9 @@ export class TrackRadioLoader {
         added: actuallyAdded,
         manualQueueSize: updatedQueue.manual.length,
         autoQueueSize: updatedQueue.auto.length,
-        hasMore: hasMoreForSeed,
+        hasMore: response.hasMore,
+        hasCandidatesToProcess: response.hasCandidatesToProcess,
+        temporarilyUnavailable: response.temporarilyUnavailable,
         reason: recs.length === 0 ? response.reason ?? 'no-new-eligible-candidates' : undefined,
       });
       return { status: 'loaded', added: actuallyAdded };
@@ -298,6 +339,22 @@ export class TrackRadioLoader {
       if (err instanceof DOMException && err.name === 'AbortError') {
         console.info('[TrackRadio] request cancelled', { requestId, seed: seedKey, reason: 'aborted' });
         return { status: 'cancelled', added: 0 };
+      }
+      if (err instanceof TrackRadioTemporarilyUnavailableError) {
+        console.warn('[TrackRadio] provider temporarily unavailable', {
+          requestId,
+          seed: seedKey,
+          retryAfterSeconds: err.retryAfterSeconds ?? undefined,
+        });
+        this.providerUnavailable = true;
+        this.hasMoreBySeed.delete(seedKey);
+        this.setUiState('unavailable', seedKey);
+        return { status: 'unavailable', added: 0 };
+      }
+      if (err instanceof TrackRadioSeedNotFoundError) {
+        this.hasMoreBySeed.set(seedKey, false);
+        this.setUiState('not-found', seedKey);
+        return { status: 'not-found', added: 0 };
       }
       console.warn('[TrackRadio] request failed', {
         requestId,
@@ -354,6 +411,10 @@ export class TrackRadioLoader {
       this.resetSession(currentTrack);
     }
     const seedKey = getTrackKey(currentTrack);
+    if (this.providerUnavailable) {
+      console.info('[TrackRadio] refill skipped', { seed: seedKey, reason: 'provider-temporarily-unavailable' });
+      return { status: 'skipped', added: 0 };
+    }
     const autoQueueSize = manager.snapshot().auto.length;
     if (this.loading) {
       if (autoQueueSize <= threshold && this.inFlightSeedKey !== seedKey) {
@@ -366,7 +427,7 @@ export class TrackRadioLoader {
       });
       return { status: 'skipped', added: 0 };
     }
-    if (this.hasMoreBySeed.get(seedKey) === false) {
+      if (this.hasMoreBySeed.get(seedKey) === false) {
       console.info('[TrackRadio] refill skipped', { seed: seedKey, autoQueueSize, reason: 'source-exhausted-for-seed' });
       return { status: 'skipped', added: 0 };
     }
@@ -386,6 +447,7 @@ export class TrackRadioLoader {
   ): Promise<TrackRadioLoadResult> {
     if (!currentTrack) return Promise.resolve({ status: 'skipped', added: 0 });
     const seedKey = getTrackKey(currentTrack);
+    this.providerUnavailable = false;
     this.requestedSeeds.delete(seedKey);
     this.hasMoreBySeed.delete(seedKey);
     return this.load(currentTrack, manager, manager.snapshot().auto.length > 0, onQueueChanged, onSeedResolved);

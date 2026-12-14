@@ -35,8 +35,28 @@ export interface TrackRadioResponse {
   recommendations: CatalogTrack[];
   count: number;
   hasMore: boolean;
+  sessionId?: string;
+  hasCandidatesToProcess?: boolean;
+  temporarilyUnavailable?: boolean;
   source: string;
   reason?: string;
+}
+
+export class TrackRadioTemporarilyUnavailableError extends Error {
+  readonly retryAfterSeconds: number | null;
+
+  constructor(message: string, retryAfterSeconds: number | null = null) {
+    super(message);
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.name = 'TrackRadioTemporarilyUnavailableError';
+  }
+}
+
+export class TrackRadioSeedNotFoundError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TrackRadioSeedNotFoundError';
+  }
 }
 
 export interface CatalogTrack {
@@ -1181,6 +1201,7 @@ export async function getTrackRecommendations(
   forceRefresh = false,
   signal?: AbortSignal,
   requestId?: string,
+  sessionId?: string,
 ): Promise<TrackRadioResponse> {
   const params = new URLSearchParams();
   const excludeIdentifiers = exclude.map((key) => {
@@ -1192,9 +1213,10 @@ export async function getTrackRecommendations(
   params.set('provider', provider);
   params.set('externalId', externalId);
   params.set('limit', String(limit));
+  if (sessionId) params.set('sessionId', sessionId);
   if (excludeIdentifiers.length > 0) params.set('exclude', excludeIdentifiers.join(','));
 
-  const baseKey = `recs:track:lb-radio-v2:${provider}:${externalId}:${limit}:${excludeIdentifiers.join(',')}`;
+  const baseKey = `recs:track:lb-radio-v3:${provider}:${externalId}:${limit}:${sessionId ?? ''}:${excludeIdentifiers.join(',')}`;
   const key = forceRefresh ? `${baseKey}:refresh` : baseKey;
 
   return cachedSingleFlight(
@@ -1221,8 +1243,27 @@ export async function getTrackRecommendations(
         status: res.status,
         durationMs: Math.round(performance.now() - startedAt),
       });
+      if (res.status === 503) {
+        const retryHeader = res.headers.get('Retry-After');
+        let retryAfterSeconds: number | null = null;
+        if (retryHeader) {
+          const numeric = Number(retryHeader);
+          retryAfterSeconds = Number.isFinite(numeric)
+            ? numeric
+            : Math.max(0, Math.ceil((Date.parse(retryHeader) - Date.now()) / 1000));
+        }
+        let message = 'A descoberta está temporariamente indisponível.';
+        try {
+          const body = await res.json() as { detail?: string; title?: string };
+          message = body.detail || body.title || message;
+        } catch { /* Keep the safe fallback message. */ }
+        throw new TrackRadioTemporarilyUnavailableError(message, retryAfterSeconds);
+      }
+      if (res.status === 404) {
+        throw new TrackRadioSeedNotFoundError('A faixa inicial não foi encontrada ou não está disponível no provedor.');
+      }
       const data = await readJsonSafe<TrackRadioResponse>(res, 'Falha ao carregar rádio da faixa');
-      if (data?.source !== 'listenbrainz-lb-radio') {
+      if (data?.source !== 'listenbrainz-lb-radio' && (data?.recommendations?.length ?? 0) > 0) {
         console.info('[TrackRadio] response rejected', {
           requestId,
           reason: 'untrusted-or-legacy-discovery-source',
@@ -1239,6 +1280,9 @@ export async function getTrackRecommendations(
         recommendations: Array.isArray(data.recommendations) ? data.recommendations : [],
         count: typeof data.count === 'number' ? data.count : 0,
         hasMore: Boolean(data.hasMore),
+        sessionId: typeof data.sessionId === 'string' ? data.sessionId : sessionId,
+        hasCandidatesToProcess: Boolean(data.hasCandidatesToProcess),
+        temporarilyUnavailable: Boolean(data.temporarilyUnavailable),
         source: data.source,
         reason: data.reason,
       };

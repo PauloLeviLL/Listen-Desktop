@@ -518,7 +518,7 @@ test('temporary error sets error UI state without exhausting seed and retry reco
   unsubscribe();
 });
 
-test('empty discovery transitions UI state to empty without error', async () => {
+test('completed empty discovery transitions UI state to exhausted without error', async () => {
   const q = new QueueManager();
   const loader = new TrackRadioLoader();
   const seed = track('yt', 'empty-seed');
@@ -539,7 +539,7 @@ test('empty discovery transitions UI state to empty without error', async () => 
   const result = await loader.load(seed, q);
   assert.equal(result.status, 'loaded');
   assert.equal(result.added, 0);
-  assert.equal(loader.getState().status, 'empty');
+  assert.equal(loader.getState().status, 'exhausted');
 });
 
 test('automatic queue remains pending while Track Radio request is in flight', async () => {
@@ -641,6 +641,80 @@ test('failed and empty requests settle the continuation without selecting a trac
       assert.deepEqual(q.snapshot().auto, []);
     });
   }
+});
+
+test('continues to the next internal API batch when no playable item was resolved yet', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'internal-batch-seed');
+  const recommendation = track('youtube', 'internal-batch-result');
+  const sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let requests = 0;
+  let requestSession = null;
+  globalThis.fetch = async (url) => {
+    requests += 1;
+    requestSession = new URL(url).searchParams.get('sessionId');
+    return { ok: true, status: 200, text: async () => JSON.stringify(requests === 1
+      ? { source: 'none', seed, recommendations: [], count: 0, hasMore: false, hasCandidatesToProcess: true, sessionId }
+      : { source: 'listenbrainz-lb-radio', seed, recommendations: [recommendation], count: 1, hasMore: false, hasCandidatesToProcess: false, sessionId }) };
+  };
+
+  await loader.load(seed, q);
+  await loader.waitForPendingLoad();
+
+  assert.equal(requests, 2);
+  assert.equal(requestSession, sessionId);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [recommendation.externalId]);
+});
+
+test('temporary 503 pauses automatic requests and explicit retry resumes the session', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'rate-limited-seed');
+  const recommendation = track('youtube', 'after-retry-recommendation');
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests += 1;
+    return requests === 1
+      ? {
+        ok: false,
+        status: 503,
+        headers: new Headers({ 'Retry-After': '45' }),
+        json: async () => ({ title: 'Unavailable', detail: 'YouTube is rate limited' }),
+      }
+      : { ok: true, status: 200, text: async () => JSON.stringify({
+        source: 'listenbrainz-lb-radio', seed, recommendations: [recommendation], count: 1, hasMore: false,
+      }) };
+  };
+
+  const initial = await loader.load(seed, q);
+  assert.equal(initial.status, 'unavailable');
+  assert.equal(loader.getState().status, 'unavailable');
+  assert.equal((await loader.ensureLoaded(seed, q)).status, 'skipped');
+  await startTrackRadioForPlayback(true, track('youtube', 'different-seed-during-limit'), loader, q);
+  assert.equal(requests, 1);
+
+  const retried = await loader.retry(seed, q);
+  assert.equal(retried.status, 'loaded');
+  assert.equal(requests, 2);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [recommendation.externalId]);
+});
+
+test('recommendations already in the manual queue are not added to the automatic queue', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'manual-duplicate-seed');
+  const manual = track('youtube', 'manual-already-queued');
+  q.addManual(manual);
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', seed, recommendations: [manual], count: 1, hasMore: false,
+  }) });
+
+  const result = await loader.load(seed, q);
+
+  assert.equal(result.added, 0);
+  assert.deepEqual(q.snapshot().manual.map((item) => item.externalId), [manual.externalId]);
+  assert.deepEqual(q.snapshot().auto, []);
 });
 
 test('late response from a previous playback session is discarded before queue selection', async () => {

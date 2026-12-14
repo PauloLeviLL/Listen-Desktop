@@ -78,9 +78,10 @@ docs/atualizacoes.md      # Procedimento de atualização automática (updater T
 
 - `TrackRadioLoader` (services/trackRadio.ts): busca recomendações em `/api/recommendations/track` (com seed, exclusões e limite), versiona cada request (`currentVersion` + `AbortController`) para descartar respostas obsoletas (`stale`/`cancelled`), e mantém conjuntos de faixas entregues/rejeitadas/tocadas por sessão.
 - Só considera utilizáveis recomendações completas (provider, externalId, título, artista, duração finita ≥ 0) — validação em `isUsableRecommendation`.
-- O reabastecimento para quando uma resposta não traz candidatos novos e elegíveis; a UI distingue `idle/loading/loaded/empty/error` com `seedKey`.
+- A API devolve lotes processados de uma sessão por `sessionId`; `hasMore` indica recomendações já resolvidas no buffer e `hasCandidatesToProcess` indica itens ainda não validados no pool recebido.
+- Falhas temporárias suspendem novos pedidos automáticos até retry explícito. A UI diferencia `idle/loading/loaded/empty/exhausted/unavailable/not-found/error` com `seedKey`; `empty` não significa esgotamento definitivo.
 - Flag de feature: `VITE_TRACK_RADIO_ENABLED` (habilitada por padrão; ver `src/config/trackRadio.ts`).
-- No lado da API, o comportamento correspondente está documentado em `../Listen-Api/docs/track-radio.md` (proveniência ListenBrainz, MBIDs curados, fallback).
+- No lado da API, o comportamento correspondente está documentado em `../Listen-Api/docs/track-radio.md` (sessões, proveniência ListenBrainz, MBIDs e limites de provedores).
 
 ## Comunicação com a Listen-Api
 

@@ -76,7 +76,7 @@ test('queue UI shows loading indicator while fetching and removes it after loade
   assert.match(loadedHtml, /Karma Police/);
 });
 
-test('queue UI shows temporary error and empty states for Track Radio', () => {
+test('queue UI shows discovery error and attempt-empty states for Track Radio', () => {
   const current = track('manual-creep', 'Creep');
   const baseProps = {
     panel: 'queue',
@@ -100,12 +100,12 @@ test('queue UI shows temporary error and empty states for Track Radio', () => {
     trackRadioState: { status: 'error', seedKey: 'youtube:manual-creep' },
     onRetryTrackRadio() {},
   }));
-  assert.match(errorHtml, /Falha temporária ao carregar recomendações/);
+  assert.match(errorHtml, /Falha ao carregar recomendações/);
   assert.match(errorHtml, /Tentar novamente/);
 
   const emptyHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
     ...baseProps,
     trackRadioState: { status: 'empty', seedKey: 'youtube:manual-creep' },
   }));
-  assert.match(emptyHtml, /Nenhuma nova recomendação disponível para esta faixa/);
+  assert.match(emptyHtml, /Não houve novas recomendações nesta etapa/);
 });
