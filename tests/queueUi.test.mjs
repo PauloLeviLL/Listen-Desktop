@@ -39,3 +39,73 @@ test('queue UI renders automatic recommendations separately from the manual queu
   assert.match(html, /Creep/);
   assert.match(html, /Karma Police/);
 });
+
+test('queue UI shows loading indicator while fetching and removes it after loaded', () => {
+  const current = track('manual-creep', 'Creep');
+  const baseProps = {
+    panel: 'queue',
+    track: current,
+    currentTime: 0,
+    isLiked: false,
+    queue: [],
+    playlists: [],
+    onClose() {},
+    onToggleLike() {},
+    onAddTrackToPlaylist() {},
+    onPlayTrack() {},
+    onMoveQueueItem() {},
+    onRemoveQueueItem() {},
+    onSelectArtist() {},
+  };
+
+  const loadingHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
+    ...baseProps,
+    automaticQueue: [],
+    trackRadioState: { status: 'loading', seedKey: 'youtube:manual-creep' },
+  }));
+  assert.match(loadingHtml, /Buscando…/);
+  assert.match(loadingHtml, /Carregando recomendações/);
+  assert.doesNotMatch(loadingHtml, /Nenhuma faixa na fila/);
+
+  const loadedHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
+    ...baseProps,
+    automaticQueue: [track('radio-karma', 'Karma Police')],
+    trackRadioState: { status: 'loaded', seedKey: 'youtube:manual-creep' },
+  }));
+  assert.doesNotMatch(loadedHtml, /Buscando…/);
+  assert.match(loadedHtml, /Karma Police/);
+});
+
+test('queue UI shows temporary error and empty states for Track Radio', () => {
+  const current = track('manual-creep', 'Creep');
+  const baseProps = {
+    panel: 'queue',
+    track: current,
+    currentTime: 0,
+    isLiked: false,
+    queue: [],
+    automaticQueue: [],
+    playlists: [],
+    onClose() {},
+    onToggleLike() {},
+    onAddTrackToPlaylist() {},
+    onPlayTrack() {},
+    onMoveQueueItem() {},
+    onRemoveQueueItem() {},
+    onSelectArtist() {},
+  };
+
+  const errorHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
+    ...baseProps,
+    trackRadioState: { status: 'error', seedKey: 'youtube:manual-creep' },
+    onRetryTrackRadio() {},
+  }));
+  assert.match(errorHtml, /Falha temporária ao carregar recomendações/);
+  assert.match(errorHtml, /Tentar novamente/);
+
+  const emptyHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
+    ...baseProps,
+    trackRadioState: { status: 'empty', seedKey: 'youtube:manual-creep' },
+  }));
+  assert.match(emptyHtml, /Nenhuma nova recomendação disponível para esta faixa/);
+});

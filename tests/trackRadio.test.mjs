@@ -4,12 +4,20 @@ import { register } from 'node:module';
 
 await register('./ts-loader.mjs', import.meta.url);
 const { QueueManager } = await import('../src/services/queueManager.ts');
-const { TrackRadioLoader } = await import('../src/services/trackRadio.ts');
+const { TrackRadioLoader, waitForTrackRadioBeforeNext } = await import('../src/services/trackRadio.ts');
 const { TRACK_RADIO_ENABLED, isTrackRadioEnabled } = await import('../src/config/trackRadio.ts');
 const { startTrackRadioForPlayback } = await import('../src/services/trackRadio.ts');
+const { PlaybackEndEventGuard } = await import('../src/services/playbackManager.ts');
 
 function track(provider, externalId, title = 'Title') {
   return { provider, externalId, title, artist: 'Artist', album: 'Album', durationSeconds: 100, artworkUrl: null, streamUrl: 'http://x' };
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 test('loads recommendations into auto queue', async () => {
@@ -433,4 +441,262 @@ test('failed candidate is excluded from Track Radio refill after seed changes', 
   assert.equal(result.status, 'loaded');
   assert.equal(result.added, 1);
   assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), ['recovery-valid']);
+});
+
+test('progressive multi-batch loading refills after consuming recommendations without duplicates', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('yt', 'multi-batch-seed');
+  loader.beginPlaybackSession(seed);
+
+  let call = 0;
+  globalThis.fetch = async () => {
+    call += 1;
+    const recs = call === 1
+      ? [track('yt', 'b1-1'), track('yt', 'b1-2'), track('yt', 'b1-3')]
+      : [track('yt', 'b1-2'), track('yt', 'b2-1'), track('yt', 'b2-2')];
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        source: 'listenbrainz-lb-radio',
+        seed,
+        recommendations: recs,
+        count: recs.length,
+        hasMore: call === 1,
+      }),
+    };
+  };
+
+  const first = await loader.load(seed, q);
+  assert.equal(first.status, 'loaded');
+  assert.equal(first.added, 3);
+  assert.equal(q.snapshot().auto.length, 3);
+
+  q.consumeAuto();
+  const refill = await loader.ensureLoaded(seed, q, 5);
+  assert.equal(refill.status, 'loaded');
+  assert.equal(refill.added, 2);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), ['b1-2', 'b1-3', 'b2-1', 'b2-2']);
+});
+
+test('temporary error sets error UI state without exhausting seed and retry recovers to loaded', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('yt', 'retry-seed');
+  loader.beginPlaybackSession(seed);
+
+  const states = [];
+  const unsubscribe = loader.subscribe((state) => states.push(state.status));
+
+  let attempt = 0;
+  globalThis.fetch = async () => {
+    attempt += 1;
+    if (attempt === 1) return { ok: false, status: 503, text: async () => '' };
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        source: 'listenbrainz-lb-radio',
+        seed,
+        recommendations: [track('yt', 'recovered-1')],
+        count: 1,
+        hasMore: false,
+      }),
+    };
+  };
+
+  const failed = await startTrackRadioForPlayback(true, seed, loader, q);
+  assert.equal(failed.status, 'error');
+  assert.equal(loader.getState().status, 'error');
+
+  const retried = await startTrackRadioForPlayback(true, seed, loader, q);
+  assert.equal(retried.status, 'loaded');
+  assert.equal(retried.added, 1);
+  assert.equal(loader.getState().status, 'loaded');
+  assert.deepEqual(states, ['idle', 'loading', 'error', 'loading', 'loaded']);
+  unsubscribe();
+});
+
+test('empty discovery transitions UI state to empty without error', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('yt', 'empty-seed');
+  loader.beginPlaybackSession(seed);
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      source: 'none',
+      reason: 'no-valid-listenbrainz-candidates',
+      seed,
+      recommendations: [],
+      count: 0,
+      hasMore: false,
+    }),
+  });
+
+  const result = await loader.load(seed, q);
+  assert.equal(result.status, 'loaded');
+  assert.equal(result.added, 0);
+  assert.equal(loader.getState().status, 'empty');
+});
+
+test('automatic queue remains pending while Track Radio request is in flight', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'ended-while-loading');
+  const response = deferred();
+  loader.beginPlaybackSession(seed);
+  globalThis.fetch = () => response.promise;
+
+  const loading = loader.load(seed, q);
+  let selected = false;
+  const continuation = waitForTrackRadioBeforeNext(loader, () => true, () => {
+    selected = true;
+    return q.nextExcluding(new Set());
+  });
+
+  await Promise.resolve();
+  assert.equal(loader.hasPendingLoad(), true);
+  assert.deepEqual(q.snapshot().auto, []);
+  assert.equal(selected, false);
+
+  response.resolve({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', seed, recommendations: [], count: 0, hasMore: false,
+  }) });
+  await loading;
+  const result = await continuation;
+  assert.equal(result.waited, true);
+  assert.equal(selected, true);
+  assert.equal(result.next, null);
+});
+
+test('recommendations returned after track end are selected for continuation', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'late-recommendation-seed');
+  const recommendation = track('youtube', 'late-recommendation');
+  const response = deferred();
+  loader.beginPlaybackSession(seed);
+  globalThis.fetch = () => response.promise;
+
+  const loading = loader.load(seed, q);
+  const continuation = waitForTrackRadioBeforeNext(loader, () => true, () => q.nextExcluding(new Set()));
+  response.resolve({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', seed, recommendations: [recommendation], count: 1, hasMore: false,
+  }) });
+
+  await loading;
+  const result = await continuation;
+  assert.equal(result.next.externalId, recommendation.externalId);
+  assert.deepEqual(q.snapshot().auto, []);
+});
+
+test('manual tracks added during the wait keep priority over new recommendations', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'manual-priority-seed');
+  const manual = track('youtube', 'manual-added-during-wait');
+  const recommendation = track('youtube', 'radio-added-during-wait');
+  const response = deferred();
+  q.setCurrentTrack(seed);
+  q.setManual([seed]);
+  loader.beginPlaybackSession(seed);
+  globalThis.fetch = () => response.promise;
+
+  const loading = loader.load(seed, q);
+  const continuation = waitForTrackRadioBeforeNext(loader, () => true, () =>
+    q.nextManualAfterCurrentExcluding(new Set()) ?? q.consumeAutoExcluding(new Set()));
+  q.addManual(manual);
+  response.resolve({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', seed, recommendations: [recommendation], count: 1, hasMore: false,
+  }) });
+
+  await loading;
+  const result = await continuation;
+  assert.equal(result.next.externalId, manual.externalId);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [recommendation.externalId]);
+});
+
+test('failed and empty requests settle the continuation without selecting a track', async (t) => {
+  for (const outcome of ['failure', 'empty']) {
+    await t.test(outcome, async () => {
+      const q = new QueueManager();
+      const loader = new TrackRadioLoader();
+      const seed = track('youtube', `settled-${outcome}`);
+      loader.beginPlaybackSession(seed);
+      globalThis.fetch = async () => outcome === 'failure'
+        ? { ok: false, status: 503, text: async () => '' }
+        : { ok: true, status: 200, text: async () => JSON.stringify({
+          source: 'none', seed, recommendations: [], count: 0, hasMore: false,
+        }) };
+
+      const loading = loader.load(seed, q);
+      const continuation = waitForTrackRadioBeforeNext(loader, () => true, () => q.nextExcluding(new Set()));
+      await loading;
+      const result = await continuation;
+      assert.equal(result.waited, true);
+      assert.equal(result.next, null);
+      assert.deepEqual(q.snapshot().auto, []);
+    });
+  }
+});
+
+test('late response from a previous playback session is discarded before queue selection', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const oldSeed = track('youtube', 'old-session-seed');
+  const nextSeed = track('youtube', 'new-session-seed');
+  const staleRecommendation = track('youtube', 'stale-session-recommendation');
+  const response = deferred();
+  loader.beginPlaybackSession(oldSeed);
+  globalThis.fetch = () => response.promise;
+
+  const loading = loader.load(oldSeed, q);
+  let current = true;
+  let selectionCalls = 0;
+  const continuation = waitForTrackRadioBeforeNext(loader, () => current, () => {
+    selectionCalls += 1;
+    return q.nextExcluding(new Set());
+  });
+  current = false;
+  loader.beginPlaybackSession(nextSeed);
+  response.resolve({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', oldSeed, recommendations: [staleRecommendation], count: 1, hasMore: false,
+  }) });
+
+  await loading;
+  const result = await continuation;
+  assert.equal(result.isCurrent, false);
+  assert.equal(selectionCalls, 0);
+  assert.deepEqual(q.snapshot().auto, []);
+});
+
+test('refill deduplicates candidates and consumes each recommendation at most once', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('youtube', 'dedupe-continuation-seed');
+  const recommendation = track('youtube', 'dedupe-continuation-track');
+  loader.beginPlaybackSession(seed);
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', seed,
+    recommendations: [recommendation, recommendation], count: 2, hasMore: false,
+  }) });
+
+  await loader.load(seed, q);
+  const first = q.nextExcluding(new Set());
+  const second = q.nextExcluding(new Set());
+  assert.equal(first.externalId, recommendation.externalId);
+  assert.equal(second, null);
+  assert.equal(q.snapshot().auto.length, 0);
+});
+
+test('duplicate ended event for one playback request is ignored', () => {
+  const guard = new PlaybackEndEventGuard();
+  assert.equal(guard.claim(12), true);
+  assert.equal(guard.claim(12), false);
+  guard.reset();
+  assert.equal(guard.claim(12), true);
+  assert.equal(guard.claim(13), true);
 });

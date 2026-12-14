@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Heart,
   ListMusic,
+  Loader2,
   Play,
   Plus,
   Trash2,
@@ -16,6 +17,7 @@ import {
   type LyricLine,
   type PlaylistSummary,
 } from '../services/listenApi.ts';
+import type { TrackRadioUiState } from '../services/trackRadio.ts';
 import { IconButton } from './ui/icon-button.tsx';
 
 export type PanelTab = 'nowPlaying' | 'queue';
@@ -40,6 +42,8 @@ export interface NowPlayingPanelProps {
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
   onPlayAutomaticTrack?: (track: CatalogTrack) => void;
+  trackRadioState?: TrackRadioUiState;
+  onRetryTrackRadio?: () => void;
   onMoveQueueItem: (index: number, direction: -1 | 1) => void;
   onRemoveQueueItem: (index: number) => void;
   onSelectArtist: (artistName: string) => void;
@@ -98,6 +102,8 @@ export function NowPlayingPanel({
   onAddTrackToPlaylist,
   onPlayTrack,
   onPlayAutomaticTrack,
+  trackRadioState,
+  onRetryTrackRadio,
   onMoveQueueItem,
   onRemoveQueueItem,
   onSelectArtist,
@@ -279,7 +285,7 @@ export function NowPlayingPanel({
 
         {panel === 'queue' && (
           <div className="space-y-1.5">
-            {queue.length === 0 && automaticQueue.length === 0 ? (
+            {queue.length === 0 && automaticQueue.length === 0 && (!trackRadioState || trackRadioState.status === 'idle') ? (
               <p className="py-8 text-center text-xs text-zinc-400">
                 Nenhuma faixa na fila.
               </p>
@@ -358,11 +364,19 @@ export function NowPlayingPanel({
                   })}
                 </section>
               )}
-              {automaticQueue.length > 0 && (
+              {(automaticQueue.length > 0 || (trackRadioState && trackRadioState.status !== 'idle')) && (
                 <section aria-label="Recomendações automáticas" className="mt-4 space-y-1.5">
-                  <h3 className="px-2 pt-1 text-2xs font-semibold uppercase tracking-wide text-zinc-400">
-                    Rádio da faixa
-                  </h3>
+                  <div className="flex items-center justify-between px-2 pt-1">
+                    <h3 className="text-2xs font-semibold uppercase tracking-wide text-zinc-400">
+                      Rádio da faixa
+                    </h3>
+                    {trackRadioState?.status === 'loading' && (
+                      <span className="inline-flex items-center gap-1.5 text-2xs text-zinc-400" role="status">
+                        <Loader2 className="size-3 animate-spin" />
+                        Buscando…
+                      </span>
+                    )}
+                  </div>
                   {automaticQueue.map((item, idx) => {
                     const key = getTrackKey(item);
                     return (
@@ -393,6 +407,38 @@ export function NowPlayingPanel({
                       </div>
                     );
                   })}
+                  {trackRadioState?.status === 'loading' && automaticQueue.length === 0 && (
+                    <div className="space-y-1.5 px-2 py-1" aria-label="Carregando recomendações">
+                      {Array.from({ length: 3 }).map((_, idx) => (
+                        <div key={idx} className="flex items-center gap-2.5 rounded-lg p-1.5">
+                          <div className="size-9 shrink-0 animate-pulse rounded bg-white/8" />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="h-3 w-2/3 animate-pulse rounded bg-white/8" />
+                            <div className="h-2.5 w-1/3 animate-pulse rounded bg-white/6" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {trackRadioState?.status === 'empty' && automaticQueue.length === 0 && (
+                    <p className="px-2 py-2 text-xs text-zinc-400">
+                      Nenhuma nova recomendação disponível para esta faixa.
+                    </p>
+                  )}
+                  {trackRadioState?.status === 'error' && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-zinc-400">
+                      <span>Falha temporária ao carregar recomendações.</span>
+                      {onRetryTrackRadio && (
+                        <button
+                          type="button"
+                          onClick={onRetryTrackRadio}
+                          className="shrink-0 font-medium text-white hover:underline"
+                        >
+                          Tentar novamente
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </section>
               )}
               </>

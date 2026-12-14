@@ -19,6 +19,20 @@ export type PlaybackLifecycleState =
   | 'unavailable'
   | 'error';
 
+export class PlaybackEndEventGuard {
+  private lastRequestId: number | null = null;
+
+  claim(requestId: number): boolean {
+    if (this.lastRequestId === requestId) return false;
+    this.lastRequestId = requestId;
+    return true;
+  }
+
+  reset(): void {
+    this.lastRequestId = null;
+  }
+}
+
 export interface PlaybackSnapshot {
   state: PlaybackLifecycleState;
   modality: PlaybackModality;

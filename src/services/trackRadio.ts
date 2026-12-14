@@ -7,6 +7,13 @@ export interface TrackRadioLoadResult {
   added: number;
 }
 
+export type TrackRadioUiStatus = 'idle' | 'loading' | 'loaded' | 'empty' | 'error';
+
+export interface TrackRadioUiState {
+  status: TrackRadioUiStatus;
+  seedKey: string | null;
+}
+
 let nextTrackRadioRequestId = 0;
 
 function isUsableRecommendation(track: CatalogTrack | null | undefined): track is CatalogTrack {
@@ -25,6 +32,7 @@ export class TrackRadioLoader {
   private currentVersion = 0;
   private controller: AbortController | null = null;
   private loading = false;
+  private inFlightCompletion: Promise<void> | null = null;
   private sessionKey: string | null = null;
   private inFlightSeedKey: string | null = null;
   private hasMoreBySeed = new Map<string, boolean>();
@@ -32,6 +40,8 @@ export class TrackRadioLoader {
   private rejected: Set<string> = new Set();
   private played: Set<string> = new Set();
   private requestedSeeds: Set<string> = new Set();
+  private uiState: TrackRadioUiState = { status: 'idle', seedKey: null };
+  private stateListeners = new Set<(state: TrackRadioUiState) => void>();
   private pendingLoad: {
     track: CatalogTrack;
     manager: QueueManager;
@@ -41,6 +51,41 @@ export class TrackRadioLoader {
     onSeedResolved?: (seed: CatalogTrack) => void;
     version: number;
   } | null = null;
+
+  getState(): TrackRadioUiState {
+    return this.uiState;
+  }
+
+  hasPendingLoad(): boolean {
+    return this.loading && this.inFlightCompletion !== null;
+  }
+
+  async waitForPendingLoad(): Promise<boolean> {
+    let waited = false;
+    while (this.hasPendingLoad()) {
+      const completion = this.inFlightCompletion;
+      if (!completion) break;
+      waited = true;
+      await completion;
+    }
+    return waited;
+  }
+
+  subscribe(listener: (state: TrackRadioUiState) => void): () => void {
+    this.stateListeners.add(listener);
+    listener(this.uiState);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private setUiState(status: TrackRadioUiStatus, seedKey: string | null): void {
+    if (this.uiState.status === status && this.uiState.seedKey === seedKey) return;
+    this.uiState = { status, seedKey };
+    for (const listener of this.stateListeners) {
+      listener(this.uiState);
+    }
+  }
 
   beginPlaybackSession(track: CatalogTrack): void {
     this.cancel();
@@ -118,7 +163,6 @@ export class TrackRadioLoader {
       console.info('[TrackRadio] load skipped', { requestId, seed: seedKey, title: currentTrack.title, reason: 'seed-already-requested' });
       return { status: 'skipped', added: 0 };
     }
-    this.requestedSeeds.add(seedKey);
 
     const controller = new AbortController();
     this.controller = controller;
@@ -135,6 +179,12 @@ export class TrackRadioLoader {
     ];
 
     this.loading = true;
+    let completeRequest!: () => void;
+    const requestCompletion = new Promise<void>((resolve) => {
+      completeRequest = resolve;
+    });
+    this.inFlightCompletion = requestCompletion;
+    this.setUiState('loading', seedKey);
     console.info('[TrackRadio] request started', {
       requestId,
       seed: seedKey,
@@ -218,7 +268,12 @@ export class TrackRadioLoader {
         currentTrackOrigin: 'track-radio-loader',
       });
       const hasMoreForSeed = response.hasMore && recs.length > 0;
+      this.requestedSeeds.add(seedKey);
       this.hasMoreBySeed.set(seedKey, hasMoreForSeed);
+      const hasPendingSwap = Boolean(this.pendingLoad && this.pendingLoad.version === this.currentVersion);
+      if (!hasPendingSwap) {
+        this.setUiState(updatedQueue.auto.length > 0 ? 'loaded' : 'empty', seedKey);
+      }
       console.info('[TrackRadio] loaded', {
         requestId,
         seed: seedKey,
@@ -249,28 +304,39 @@ export class TrackRadioLoader {
         seed: seedKey,
         errorType: err instanceof Error ? err.name : 'unknown-error',
       });
+      const hasPendingSwap = Boolean(this.pendingLoad && this.pendingLoad.version === this.currentVersion);
+      if (!hasPendingSwap) {
+        this.setUiState('error', seedKey);
+      }
       return { status: 'error', added: 0 };
     } finally {
-      if (this.currentVersion === version) {
-        if (this.controller === controller) {
-          this.controller = null;
-          this.inFlightSeedKey = null;
-        }
-        this.loading = false;
-        const pending = this.pendingLoad;
-        this.pendingLoad = null;
-        if (pending && pending.version === this.currentVersion) {
-          const queueSize = pending.manager.snapshot().auto.length;
-          if (pending.threshold !== undefined && queueSize > pending.threshold) {
-            console.info('[TrackRadio] deferred refill skipped', {
-              seed: getTrackKey(pending.track),
-              autoQueueSize: queueSize,
-              threshold: pending.threshold,
-              reason: 'queue-above-threshold-after-inflight-response',
-            });
-          } else {
-            void this.load(pending.track, pending.manager, pending.refill, pending.onQueueChanged, pending.onSeedResolved);
+      try {
+        if (this.currentVersion === version) {
+          if (this.controller === controller) {
+            this.controller = null;
+            this.inFlightSeedKey = null;
           }
+          this.loading = false;
+          const pending = this.pendingLoad;
+          this.pendingLoad = null;
+          if (pending && pending.version === this.currentVersion) {
+            const queueSize = pending.manager.snapshot().auto.length;
+            if (pending.threshold !== undefined && queueSize > pending.threshold) {
+              console.info('[TrackRadio] deferred refill skipped', {
+                seed: getTrackKey(pending.track),
+                autoQueueSize: queueSize,
+                threshold: pending.threshold,
+                reason: 'queue-above-threshold-after-inflight-response',
+              });
+            } else {
+              void this.load(pending.track, pending.manager, pending.refill, pending.onQueueChanged, pending.onSeedResolved);
+            }
+          }
+        }
+      } finally {
+        completeRequest();
+        if (this.inFlightCompletion === requestCompletion) {
+          this.inFlightCompletion = null;
         }
       }
     }
@@ -312,6 +378,19 @@ export class TrackRadioLoader {
     return this.load(currentTrack, manager, true, onQueueChanged, onSeedResolved);
   }
 
+  retry(
+    currentTrack: CatalogTrack | null,
+    manager: QueueManager,
+    onQueueChanged?: () => void,
+    onSeedResolved?: (seed: CatalogTrack) => void,
+  ): Promise<TrackRadioLoadResult> {
+    if (!currentTrack) return Promise.resolve({ status: 'skipped', added: 0 });
+    const seedKey = getTrackKey(currentTrack);
+    this.requestedSeeds.delete(seedKey);
+    this.hasMoreBySeed.delete(seedKey);
+    return this.load(currentTrack, manager, manager.snapshot().auto.length > 0, onQueueChanged, onSeedResolved);
+  }
+
   cancel(): void {
     this.currentVersion += 1;
     this.pendingLoad = null;
@@ -321,7 +400,25 @@ export class TrackRadioLoader {
       this.controller = null;
     }
     this.loading = false;
+    this.setUiState('idle', null);
   }
+}
+
+export async function waitForTrackRadioBeforeNext<T>(
+  loader: TrackRadioLoader,
+  isCurrentPlayback: () => boolean,
+  selectNext: () => T | null,
+): Promise<{ waited: boolean; isCurrent: boolean; next: T | null }> {
+  if (!loader.hasPendingLoad()) {
+    return { waited: false, isCurrent: true, next: null };
+  }
+
+  await loader.waitForPendingLoad();
+  if (!isCurrentPlayback()) {
+    return { waited: true, isCurrent: false, next: null };
+  }
+
+  return { waited: true, isCurrent: true, next: selectNext() };
 }
 
 export function startTrackRadioForPlayback(
