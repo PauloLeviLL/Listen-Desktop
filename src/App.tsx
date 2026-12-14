@@ -517,9 +517,6 @@ export function App() {
         playbackFailureRecoveryRef.current.beginSession();
         trackRadioLoaderRef.current.beginPlaybackSession(track);
         queueBridge.clearAuto('new-playback-session');
-      } else {
-        // Invalidate the old seed immediately, before React's effects clean up.
-        trackRadioLoaderRef.current.cancel();
       }
 
       if (activeTrack && snap.currentTime > 0) {
@@ -610,7 +607,7 @@ export function App() {
 
       if (auto && repeatRef.current === 'one') {
         reportedCompletionKeyRef.current = null;
-        void playTrackItem(active, undefined, !auto);
+        void playTrackItem(active, undefined, !auto, 'automatic');
         return;
       }
 
