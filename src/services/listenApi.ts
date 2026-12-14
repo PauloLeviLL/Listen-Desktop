@@ -35,6 +35,8 @@ export interface TrackRadioResponse {
   recommendations: CatalogTrack[];
   count: number;
   hasMore: boolean;
+  source: string;
+  reason?: string;
 }
 
 export interface CatalogTrack {
@@ -1178,6 +1180,7 @@ export async function getTrackRecommendations(
   exclude: string[] = [],
   forceRefresh = false,
   signal?: AbortSignal,
+  requestId?: string,
 ): Promise<TrackRadioResponse> {
   const params = new URLSearchParams();
   const excludeIdentifiers = exclude.map((key) => {
@@ -1191,18 +1194,43 @@ export async function getTrackRecommendations(
   params.set('limit', String(limit));
   if (excludeIdentifiers.length > 0) params.set('exclude', excludeIdentifiers.join(','));
 
-  const baseKey = `recs:track:${provider}:${externalId}:${limit}:${excludeIdentifiers.join(',')}`;
+  const baseKey = `recs:track:lb-radio-v2:${provider}:${externalId}:${limit}:${excludeIdentifiers.join(',')}`;
   const key = forceRefresh ? `${baseKey}:refresh` : baseKey;
 
   return cachedSingleFlight(
     key,
     (payload) => (payload.recommendations.length > 0 ? 5 * 60 * 1000 : 0),
     async () => {
+      const startedAt = performance.now();
+      console.info('[TrackRadio] sending request', {
+        requestId,
+        provider,
+        externalId,
+        limit,
+        excludedCount: excludeIdentifiers.length,
+      });
       const res = await fetch(`${API_BASE_URL}/api/recommendations/track?${params.toString()}`, {
-        headers: authHeaders(),
+        headers: {
+          ...authHeaders(),
+          ...(requestId ? { 'X-Correlation-ID': requestId } : {}),
+        },
         signal,
       });
+      console.info('[TrackRadio] HTTP response', {
+        requestId,
+        status: res.status,
+        durationMs: Math.round(performance.now() - startedAt),
+      });
       const data = await readJsonSafe<TrackRadioResponse>(res, 'Falha ao carregar rádio da faixa');
+      if (data?.source !== 'listenbrainz-lb-radio') {
+        console.info('[TrackRadio] response rejected', {
+          requestId,
+          reason: 'untrusted-or-legacy-discovery-source',
+          source: typeof data?.source === 'string' ? data.source : 'missing',
+          apiReason: data?.reason,
+        });
+        return { seed: data?.seed as CatalogTrack, recommendations: [], count: 0, hasMore: false, source: 'none', reason: data?.reason ?? 'untrusted-source' };
+      }
       if (!data?.seed || typeof data.seed.provider !== 'string' || typeof data.seed.externalId !== 'string' || typeof data.seed.title !== 'string') {
         throw new Error('A API retornou uma resposta inválida para o rádio da faixa (seed ausente ou incompleto).');
       }
@@ -1211,6 +1239,8 @@ export async function getTrackRecommendations(
         recommendations: Array.isArray(data.recommendations) ? data.recommendations : [],
         count: typeof data.count === 'number' ? data.count : 0,
         hasMore: Boolean(data.hasMore),
+        source: data.source,
+        reason: data.reason,
       };
     },
     forceRefresh,

@@ -33,11 +33,13 @@ export interface NowPlayingPanelProps {
   lyrics?: readonly LyricLine[];
   isLiked: boolean;
   queue: CatalogTrack[];
+  automaticQueue?: CatalogTrack[];
   playlists: PlaylistSummary[];
   onClose: () => void;
   onToggleLike: (track: CatalogTrack) => void;
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
   onPlayTrack: (track: CatalogTrack, list?: readonly CatalogTrack[]) => void;
+  onPlayAutomaticTrack?: (track: CatalogTrack) => void;
   onMoveQueueItem: (index: number, direction: -1 | 1) => void;
   onRemoveQueueItem: (index: number) => void;
   onSelectArtist: (artistName: string) => void;
@@ -89,11 +91,13 @@ export function NowPlayingPanel({
   lyrics = [],
   isLiked,
   queue,
+  automaticQueue = [],
   playlists,
   onClose,
   onToggleLike,
   onAddTrackToPlaylist,
   onPlayTrack,
+  onPlayAutomaticTrack,
   onMoveQueueItem,
   onRemoveQueueItem,
   onSelectArtist,
@@ -275,12 +279,18 @@ export function NowPlayingPanel({
 
         {panel === 'queue' && (
           <div className="space-y-1.5">
-            {queue.length === 0 ? (
+            {queue.length === 0 && automaticQueue.length === 0 ? (
               <p className="py-8 text-center text-xs text-zinc-400">
                 Nenhuma faixa na fila.
               </p>
             ) : (
-              queue.map((item, idx) => {
+              <>
+              {queue.length > 0 && (
+                <section aria-label="Fila manual" className="space-y-1.5">
+                  <h3 className="px-2 pt-1 text-2xs font-semibold uppercase tracking-wide text-zinc-400">
+                    Fila manual
+                  </h3>
+                  {queue.map((item, idx) => {
                 const key = getTrackKey(item);
                 const isCurrent = currentKey === key;
                 return (
@@ -345,7 +355,47 @@ export function NowPlayingPanel({
                     </IconButton>
                   </div>
                 );
-              })
+                  })}
+                </section>
+              )}
+              {automaticQueue.length > 0 && (
+                <section aria-label="Recomendações automáticas" className="mt-4 space-y-1.5">
+                  <h3 className="px-2 pt-1 text-2xs font-semibold uppercase tracking-wide text-zinc-400">
+                    Rádio da faixa
+                  </h3>
+                  {automaticQueue.map((item, idx) => {
+                    const key = getTrackKey(item);
+                    return (
+                      <div
+                        key={`radio-${key}-${idx}`}
+                        className="flex items-center gap-2.5 rounded-lg p-2 hover:bg-white/4"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => (onPlayAutomaticTrack ?? onPlayTrack)(item)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                          aria-label={`Reproduzir recomendação ${item.title} por ${item.artist}`}
+                        >
+                          <span className="w-5 text-center text-xs tabular-nums text-zinc-400">{idx + 1}</span>
+                          <AlbumArt
+                            artworkUrl={item.artworkUrl}
+                            alt={item.title}
+                            className="size-9 shrink-0 rounded"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-medium text-white">{item.title}</span>
+                            <span className="block truncate text-2xs text-zinc-400">{item.artist}</span>
+                          </span>
+                        </button>
+                        <span className="shrink-0 rounded-full bg-white/6 px-2 py-1 text-2xs text-zinc-400">
+                          Rádio
+                        </span>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+              </>
             )}
           </div>
         )}

@@ -69,7 +69,7 @@ import {
   type RepeatMode,
 } from './services/listenApi';
 import { useQueueBridge } from './hooks/useQueueBridge';
-import { TrackRadioLoader } from './services/trackRadio';
+import { startTrackRadioForPlayback, TrackRadioLoader } from './services/trackRadio';
 import { PlaybackFailureRecovery } from './services/playbackFailureRecovery';
 import { TRACK_RADIO_ENABLED } from './config/trackRadio';
 import {
@@ -287,22 +287,19 @@ export function App() {
     if (last === next) return;
     currentTrackSyncRef.current = next;
     queueBridge.setCurrentTrack(currentTrack);
-  }, [currentTrack, queueBridge]);
+  }, [currentTrack, queueBridge.setCurrentTrack]);
+
+  const applyResolvedTrackMetadata = useCallback((resolved: CatalogTrack) => {
+    setCurrentTrack((current) => current && getTrackKey(current) === getTrackKey(resolved)
+      ? { ...current, artist: resolved.artist, title: resolved.title }
+      : current);
+  }, []);
 
   useEffect(() => {
-    if (!TRACK_RADIO_ENABLED) return;
+    if (!TRACK_RADIO_ENABLED || !currentTrack || !isPlaying) return;
     const loader = trackRadioLoaderRef.current;
-    void loader.load(currentTrack, queueBridge.manager);
-    return () => {
-      loader.cancel();
-    };
-  }, [currentTrack, queueBridge.manager]);
-
-  useEffect(() => {
-    if (!TRACK_RADIO_ENABLED) return;
-    const loader = trackRadioLoaderRef.current;
-    void loader.ensureLoaded(currentTrack, queueBridge.manager);
-  }, [currentTrack, queueBridge.manager, queueBridge.auto.length]);
+    void loader.ensureLoaded(currentTrack, queueBridge.manager, 5, queueBridge.refresh, applyResolvedTrackMetadata);
+  }, [currentTrack, isPlaying, queueBridge.manager, queueBridge.refresh, queueBridge.auto.length, applyResolvedTrackMetadata]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -492,13 +489,14 @@ export function App() {
   }, [pushTrackToHistory]);
 
   const playTrackItem = useCallback(
-    async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[], newPlaybackSession = true) => {
+    async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[], newPlaybackSession = true, origin: 'manual' | 'automatic' | 'direct' = 'direct') => {
       const manager = playbackManagerRef.current;
       if (!manager) return;
 
       const targetKey = getTrackKey(track);
       const activeTrack = currentTrackRef.current;
       const currentTrackKey = activeTrack ? getTrackKey(activeTrack) : null;
+      queueBridge.setCurrentTrackOrigin(origin);
 
       if (nextQueue && nextQueue.length > 0) {
         queueBridge.setManual([...nextQueue]);
@@ -518,6 +516,10 @@ export function App() {
       if (newPlaybackSession) {
         playbackFailureRecoveryRef.current.beginSession();
         trackRadioLoaderRef.current.beginPlaybackSession(track);
+        queueBridge.clearAuto('new-playback-session');
+      } else {
+        // Invalidate the old seed immediately, before React's effects clean up.
+        trackRadioLoaderRef.current.cancel();
       }
 
       if (activeTrack && snap.currentTime > 0) {
@@ -558,7 +560,7 @@ export function App() {
         setError(afterSnap.errorMessage);
       }
     },
-    [],
+    [queueBridge.clearAuto, queueBridge.setCurrentTrackOrigin, queueBridge.setManual],
   );
 
   const handleNext = useCallback(
@@ -567,7 +569,18 @@ export function App() {
       const list = queue;
 
       if (TRACK_RADIO_ENABLED && list.length === 0) {
+        const before = queueBridge.manager.snapshot();
         const nextTrack = queueBridge.nextExcluding(playbackFailureRecoveryRef.current.rejectedKeys());
+        console.info('[TrackRadio] automatic queue consume attempt', {
+          reason: 'manual-queue-empty',
+          manualQueueSize: before.manual.length,
+          automaticQueueSize: before.auto.length,
+          consumedFrom: nextTrack
+            ? before.manual.some((item) => getTrackKey(item) === getTrackKey(nextTrack)) ? 'manual' : 'automatic'
+            : 'none',
+          selected: nextTrack ? getTrackKey(nextTrack) : null,
+          outcome: nextTrack ? 'selected' : before.auto.length > 0 ? 'all-candidates-excluded' : 'automatic-queue-empty',
+        });
         if (nextTrack) {
           if (active) {
             const snap = playbackManagerRef.current?.getSnapshot();
@@ -578,7 +591,9 @@ export function App() {
               auto,
             );
           }
-          void playTrackItem(nextTrack, undefined, false);
+          const selectedFromManual = before.manual.some((item) => getTrackKey(item) === getTrackKey(nextTrack));
+          const source = selectedFromManual ? 'manual' : 'automatic';
+          void playTrackItem(nextTrack, undefined, source !== 'automatic' && !auto, source);
           return;
         }
       }
@@ -595,7 +610,7 @@ export function App() {
 
       if (auto && repeatRef.current === 'one') {
         reportedCompletionKeyRef.current = null;
-        void playTrackItem(active, undefined, false);
+        void playTrackItem(active, undefined, !auto);
         return;
       }
 
@@ -606,7 +621,7 @@ export function App() {
         const candidates = list.filter((t) => getTrackKey(t) !== activeTrackKey && !rejected.has(getTrackKey(t)));
         if (candidates.length > 0) {
           const picked = candidates[Math.floor(Math.random() * candidates.length)];
-          void playTrackItem(picked, undefined, false);
+          void playTrackItem(picked, undefined, !auto);
           return;
         }
       }
@@ -615,6 +630,31 @@ export function App() {
       const isLast = idx >= list.length - 1;
 
       if (auto && isLast && repeatRef.current === 'off') {
+        if (TRACK_RADIO_ENABLED) {
+          const before = queueBridge.manager.snapshot();
+          const pendingManual = queueBridge.nextManualAfterCurrentExcluding(rejected);
+          if (pendingManual) {
+            console.info('[TrackRadio] automatic queue consume skipped', {
+              reason: 'manual-queue-has-priority',
+              automaticQueueSize: before.auto.length,
+              selected: getTrackKey(pendingManual),
+            });
+            void playTrackItem(pendingManual, undefined, false, 'manual');
+            return;
+          }
+          const nextRecommendation = queueBridge.consumeAutoExcluding(rejected);
+          console.info('[TrackRadio] automatic queue consume attempt', {
+            reason: 'manual-queue-exhausted',
+            automaticQueueSize: before.auto.length,
+            selected: nextRecommendation ? getTrackKey(nextRecommendation) : null,
+            outcome: nextRecommendation ? 'selected' : before.auto.length > 0 ? 'all-candidates-excluded' : 'automatic-queue-empty',
+          });
+          if (nextRecommendation) {
+            queueBridge.clearManual();
+            void playTrackItem(nextRecommendation, undefined, false, 'automatic');
+            return;
+          }
+        }
         setIsPlaying(false);
         return;
       }
@@ -623,7 +663,7 @@ export function App() {
       if (candidates.length === 0) return;
       const candidateIndex = candidates.findIndex((t) => getTrackKey(t) === activeTrackKey);
       const nextIndex = candidateIndex >= 0 ? (candidateIndex + 1) % candidates.length : 0;
-      void playTrackItem(candidates[nextIndex], undefined, false);
+      void playTrackItem(candidates[nextIndex], undefined, !auto);
     },
     [playTrackItem, queue, queueBridge],
   );
@@ -703,6 +743,15 @@ export function App() {
       },
       onPlay: (track, modality, fromLocalDisk) => {
         playbackFailureRecoveryRef.current.markPlaying();
+        trackRadioLoaderRef.current.markPlayed(track);
+        void startTrackRadioForPlayback(
+          TRACK_RADIO_ENABLED,
+          track,
+          trackRadioLoaderRef.current,
+          queueBridge.manager,
+          queueBridge.refresh,
+          applyResolvedTrackMetadata,
+        );
         if (playbackStartAtRef.current !== null) {
           recordPerformance('playback_request_to_play', performance.now() - playbackStartAtRef.current, {
             modality,
@@ -1402,7 +1451,7 @@ export function App() {
   }, [queueBridge]);
 
   const handlePrev = useCallback(() => {
-    if (!currentTrack || queue.length === 0) return;
+    if (!currentTrack) return;
     const snap = playbackManagerRef.current?.getSnapshot();
 
     if (snap && snap.currentTime > 4) {
@@ -1413,6 +1462,14 @@ export function App() {
 
     const activeTrackKey = getTrackKey(currentTrack);
     const idx = queue.findIndex((t) => getTrackKey(t) === activeTrackKey);
+    if (idx < 0) {
+      // Automatic tracks are consumed from their queue, so they are no longer in the manual list.
+      // Avoid deriving queue[-1]; restart the active track when there is no manual predecessor.
+      console.info('[TrackRadio] previous-track action', { currentTrack: activeTrackKey, reason: 'automatic-track-not-in-manual-queue', action: 'restart-current' });
+      void playbackManagerRef.current?.seek(0);
+      setCurrentTime(0);
+      return;
+    }
     const prevIndex = idx > 0 ? idx - 1 : queue.length - 1;
     void playTrackItem(queue[prevIndex]);
   }, [currentTrack, queue, playTrackItem]);
@@ -2445,6 +2502,7 @@ export function App() {
             lyrics={activeLyrics}
             isLiked={isCurrentLiked}
             queue={queue}
+            automaticQueue={queueBridge.auto}
             playlists={playlists}
             onClose={() => setPanel(null)}
             onToggleLike={(track) => void handleToggleLike(track)}
@@ -2452,6 +2510,16 @@ export function App() {
               void handleAddTrackToPlaylist(playlistId, track)
             }
             onPlayTrack={(track, list) => void playTrackItem(track, list)}
+            onPlayAutomaticTrack={(track) => {
+              const removed = queueBridge.removeAutoTrack(track, 'user-selected-recommendation');
+              console.info('[TrackRadio] automatic recommendation selected', {
+                track: getTrackKey(track),
+                removedFromAutomaticQueue: removed,
+                currentTrack: currentTrackRef.current ? getTrackKey(currentTrackRef.current) : null,
+                currentTrackOrigin: 'automatic',
+              });
+              void playTrackItem(track, undefined, false, 'automatic');
+            }}
             onMoveQueueItem={handleMoveQueueItem}
             onRemoveQueueItem={handleRemoveQueueItem}
             onSelectArtist={(name) => void handleOpenArtist(name)}

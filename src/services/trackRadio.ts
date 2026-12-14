@@ -7,6 +7,20 @@ export interface TrackRadioLoadResult {
   added: number;
 }
 
+let nextTrackRadioRequestId = 0;
+
+function isUsableRecommendation(track: CatalogTrack | null | undefined): track is CatalogTrack {
+  return Boolean(
+    track
+    && typeof track.provider === 'string' && track.provider.trim()
+    && typeof track.externalId === 'string' && track.externalId.trim()
+    && typeof track.title === 'string' && track.title.trim()
+    && typeof track.artist === 'string' && track.artist.trim()
+    && typeof track.durationSeconds === 'number' && Number.isFinite(track.durationSeconds)
+    && track.durationSeconds >= 0,
+  );
+}
+
 export class TrackRadioLoader {
   private currentVersion = 0;
   private controller: AbortController | null = null;
@@ -15,11 +29,22 @@ export class TrackRadioLoader {
   private sessionKey: string | null = null;
   private delivered: Set<string> = new Set();
   private rejected: Set<string> = new Set();
+  private played: Set<string> = new Set();
+  private requestedSeeds: Set<string> = new Set();
 
   beginPlaybackSession(track: CatalogTrack): void {
     this.cancel();
     this.rejected.clear();
+    this.played = new Set([getTrackKey(track)]);
+    this.delivered = new Set([getTrackKey(track)]);
+    this.requestedSeeds.clear();
     this.resetSession(track);
+  }
+
+  markPlayed(track: CatalogTrack): void {
+    const key = getTrackKey(track);
+    this.played.add(key);
+    this.delivered.add(key);
   }
 
   rejectTrack(track: CatalogTrack): void {
@@ -33,20 +58,52 @@ export class TrackRadioLoader {
   private resetSession(track: CatalogTrack): void {
     this.sessionKey = getTrackKey(track);
     this.hasMore = true;
-    this.delivered = new Set([getTrackKey(track)]);
+    this.delivered.add(getTrackKey(track));
   }
 
   private isSameSession(track: CatalogTrack): boolean {
     return this.sessionKey === getTrackKey(track);
   }
 
-  async load(currentTrack: CatalogTrack | null, manager: QueueManager): Promise<TrackRadioLoadResult> {
-    if (!currentTrack) return { status: 'skipped', added: 0 };
+  async load(
+    currentTrack: CatalogTrack | null,
+    manager: QueueManager,
+    refill = false,
+    onQueueChanged?: () => void,
+    onSeedResolved?: (seed: CatalogTrack) => void,
+  ): Promise<TrackRadioLoadResult> {
+    const requestId = globalThis.crypto?.randomUUID?.() ?? `track-radio-${++nextTrackRadioRequestId}`;
+    if (!currentTrack) {
+      console.info('[TrackRadio] load skipped', { requestId, reason: 'no-current-track' });
+      return { status: 'skipped', added: 0 };
+    }
 
     if (!this.isSameSession(currentTrack)) {
       this.cancel();
       this.resetSession(currentTrack);
     }
+
+    const seedKey = getTrackKey(currentTrack);
+    if (currentTrack.isLocal || !currentTrack.provider.trim() || !currentTrack.externalId.trim()) {
+      console.info('[TrackRadio] load skipped', {
+        requestId,
+        seed: getTrackKey(currentTrack),
+        title: currentTrack.title,
+        reason: currentTrack.isLocal ? 'local-track' : 'missing-provider-reference',
+      });
+      this.requestedSeeds.add(seedKey);
+      this.hasMore = false;
+      return { status: 'skipped', added: 0 };
+    }
+    if (this.loading) {
+      console.info('[TrackRadio] load skipped', { requestId, seed: seedKey, title: currentTrack.title, reason: 'another-request-in-flight' });
+      return { status: 'skipped', added: 0 };
+    }
+    if (!refill && this.requestedSeeds.has(seedKey)) {
+      console.info('[TrackRadio] load skipped', { requestId, seed: seedKey, title: currentTrack.title, reason: 'seed-already-requested' });
+      return { status: 'skipped', added: 0 };
+    }
+    this.requestedSeeds.add(seedKey);
 
     const controller = new AbortController();
     this.controller = controller;
@@ -58,50 +115,162 @@ export class TrackRadioLoader {
       ...existingAuto.map((t) => getTrackKey(t)),
       ...this.delivered,
       ...this.rejected,
+      ...this.played,
     ];
 
     this.loading = true;
+    console.info('[TrackRadio] request started', {
+      requestId,
+      seed: seedKey,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      provider: currentTrack.provider,
+      externalId: currentTrack.externalId,
+      requestedLimit: 20,
+      manualQueueSize: manager.snapshot().manual.length,
+      autoQueueSize: existingAuto.length,
+      excludedCount: new Set(exclude).size,
+      refill,
+    });
     try {
-      const response = await getTrackRecommendations(currentTrack.provider, currentTrack.externalId, 20, exclude, false, controller.signal);
-      if (version !== this.currentVersion) return { status: 'stale', added: 0 };
+      const response = await getTrackRecommendations(currentTrack.provider, currentTrack.externalId, 20, exclude, false, controller.signal, requestId);
+      if (version !== this.currentVersion) {
+        console.info('[TrackRadio] response discarded', { requestId, seed: seedKey, reason: 'stale-seed-response' });
+        return { status: 'stale', added: 0 };
+      }
+      if (isUsableRecommendation(response.seed)
+        && getTrackKey(response.seed) === seedKey
+        && (response.seed.artist !== currentTrack.artist || response.seed.title !== currentTrack.title)) {
+        onSeedResolved?.(response.seed);
+      }
+
+      const responseKeys = new Set<string>();
+      const counts = {
+        received: response.recommendations.length,
+        invalid: 0,
+        duplicate: 0,
+        seedCandidate: 0,
+        alreadyAutomatic: 0,
+        alreadyDelivered: 0,
+        alreadyPlayed: 0,
+        playbackRejected: 0,
+      };
       const recs = response.recommendations.filter((r) => {
+        if (!isUsableRecommendation(r)) {
+          counts.invalid += 1;
+          console.info('[TrackRadio] candidate discarded', { requestId, seed: seedKey, candidate: null, reason: 'invalid-track-reference-or-metadata' });
+          return false;
+        }
         const key = getTrackKey(r);
-        return key !== getTrackKey(currentTrack)
-          && !existingAuto.some((e) => getTrackKey(e) === key)
-          && !this.delivered.has(key)
-          && !this.isRejected(r);
+        const discard = (reason: keyof typeof counts, label: string) => {
+          counts[reason] += 1;
+          console.info('[TrackRadio] candidate discarded', {
+            requestId,
+            seed: seedKey,
+            candidate: key,
+            title: r.title,
+            artist: r.artist,
+            reason: label,
+          });
+          return false;
+        };
+        if (responseKeys.has(key)) return discard('duplicate', 'duplicate-in-api-response');
+        responseKeys.add(key);
+        if (key === seedKey) return discard('seedCandidate', 'seed-track');
+        if (existingAuto.some((e) => getTrackKey(e) === key)) return discard('alreadyAutomatic', 'already-in-auto-queue');
+        if (this.delivered.has(key)) return discard('alreadyDelivered', 'already-delivered-this-session');
+        if (this.played.has(key)) return discard('alreadyPlayed', 'already-played-this-session');
+        if (this.isRejected(r)) return discard('playbackRejected', 'playback-rejected-this-session');
+        return true;
       });
       recs.forEach((r) => this.delivered.add(getTrackKey(r)));
       const merged = [...existingAuto, ...recs];
       manager.setAuto(merged);
-      this.hasMore = response.hasMore;
-      console.info('[TrackRadio] loaded', { received: response.recommendations.length, added: recs.length, autoSize: merged.length, hasMore: response.hasMore });
+      onQueueChanged?.();
+      const updatedQueue = manager.snapshot();
+      const beforeKeys = new Set(existingAuto.map((track) => getTrackKey(track)));
+      const actuallyAdded = updatedQueue.auto.filter((track) => !beforeKeys.has(getTrackKey(track))).length;
+      const afterKeys = new Set(updatedQueue.auto.map((track) => getTrackKey(track)));
+      console.info('[Queue.auto] mutation', {
+        operation: 'setAuto',
+        reason: refill ? 'track-radio-refill' : 'track-radio-initial-load',
+        beforeCount: existingAuto.length,
+        afterCount: updatedQueue.auto.length,
+        affectedIds: [...new Set([...beforeKeys, ...afterKeys])]
+          .filter((key) => beforeKeys.has(key) !== afterKeys.has(key)),
+        currentTrack: seedKey,
+        currentTrackOrigin: 'track-radio-loader',
+      });
+      this.hasMore = response.hasMore && recs.length > 0;
+      console.info('[TrackRadio] loaded', {
+        requestId,
+        seed: seedKey,
+        source: response.source,
+        apiReason: response.reason,
+        apiCount: response.count,
+        ...counts,
+        eligible: recs.length,
+        submittedToQueueManager: merged.length,
+        added: actuallyAdded,
+        manualQueueSize: updatedQueue.manual.length,
+        autoQueueSize: updatedQueue.auto.length,
+        hasMore: this.hasMore,
+        reason: recs.length === 0 ? response.reason ?? 'no-new-eligible-candidates' : undefined,
+      });
       if (this.controller === controller) this.controller = null;
-      return { status: 'loaded', added: recs.length };
+      return { status: 'loaded', added: actuallyAdded };
     } catch (err) {
-      if (version !== this.currentVersion) return { status: 'stale', added: 0 };
+      if (version !== this.currentVersion) {
+        console.info('[TrackRadio] request discarded', { requestId, seed: seedKey, reason: 'stale-seed-error' });
+        return { status: 'stale', added: 0 };
+      }
       if (err instanceof DOMException && err.name === 'AbortError') {
+        console.info('[TrackRadio] request cancelled', { requestId, seed: seedKey, reason: 'aborted' });
         return { status: 'cancelled', added: 0 };
       }
+      this.hasMore = false;
+      console.warn('[TrackRadio] request failed', {
+        requestId,
+        seed: seedKey,
+        errorType: err instanceof Error ? err.name : 'unknown-error',
+      });
       if (this.controller === controller) this.controller = null;
       return { status: 'error', added: 0 };
     } finally {
-      if (this.controller === controller) {
+      if (this.currentVersion === version) {
+        if (this.controller === controller) this.controller = null;
         this.loading = false;
       }
     }
   }
 
-  async ensureLoaded(currentTrack: CatalogTrack | null, manager: QueueManager, threshold = 5): Promise<TrackRadioLoadResult> {
+  async ensureLoaded(
+    currentTrack: CatalogTrack | null,
+    manager: QueueManager,
+    threshold = 5,
+    onQueueChanged?: () => void,
+    onSeedResolved?: (seed: CatalogTrack) => void,
+  ): Promise<TrackRadioLoadResult> {
     if (!currentTrack) return { status: 'skipped', added: 0 };
     if (!this.isSameSession(currentTrack)) {
       this.cancel();
       this.resetSession(currentTrack);
     }
-    if (this.loading) return { status: 'skipped', added: 0 };
-    if (!this.hasMore) return { status: 'skipped', added: 0 };
-    if (manager.snapshot().auto.length > threshold) return { status: 'skipped', added: 0 };
-    return this.load(currentTrack, manager);
+    const autoQueueSize = manager.snapshot().auto.length;
+    if (this.loading) {
+      console.info('[TrackRadio] refill skipped', { seed: getTrackKey(currentTrack), autoQueueSize, reason: 'request-in-flight' });
+      return { status: 'skipped', added: 0 };
+    }
+    if (!this.hasMore) {
+      console.info('[TrackRadio] refill skipped', { seed: getTrackKey(currentTrack), autoQueueSize, reason: 'source-exhausted' });
+      return { status: 'skipped', added: 0 };
+    }
+    if (autoQueueSize > threshold) {
+      console.info('[TrackRadio] refill skipped', { seed: getTrackKey(currentTrack), autoQueueSize, threshold, reason: 'queue-above-threshold' });
+      return { status: 'skipped', added: 0 };
+    }
+    console.info('[TrackRadio] refill started', { seed: getTrackKey(currentTrack), autoQueueSize, threshold });
+    return this.load(currentTrack, manager, true, onQueueChanged, onSeedResolved);
   }
 
   cancel(): void {
@@ -112,4 +281,26 @@ export class TrackRadioLoader {
     }
     this.loading = false;
   }
+}
+
+export function startTrackRadioForPlayback(
+  enabled: boolean,
+  track: CatalogTrack,
+  loader: TrackRadioLoader,
+  manager: QueueManager,
+  onQueueChanged?: () => void,
+  onSeedResolved?: (seed: CatalogTrack) => void,
+): Promise<TrackRadioLoadResult> {
+  const reason = !enabled ? 'feature-disabled'
+    : track.isLocal ? 'local-track'
+    : !track.provider.trim() || !track.externalId.trim() ? 'missing-provider-reference'
+    : null;
+  console.info('[TrackRadio] playback start', {
+    seed: getTrackKey(track),
+    enabled,
+    eligible: reason === null,
+    reason: reason ?? undefined,
+  });
+  if (reason) return Promise.resolve({ status: 'skipped', added: 0 });
+  return loader.load(track, manager, false, onQueueChanged, onSeedResolved);
 }

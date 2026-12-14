@@ -82,11 +82,32 @@ export class QueueManager {
     this.auto = result;
   }
 
+  clearAuto(): void {
+    this.auto = [];
+  }
+
+  removeAutoTrack(track: CatalogTrack): boolean {
+    const key = getTrackKey(track);
+    const index = this.auto.findIndex((item) => getTrackKey(item) === key);
+    if (index < 0) return false;
+    this.auto = this.auto.filter((_, itemIndex) => itemIndex !== index);
+    return true;
+  }
+
   consumeAuto(): CatalogTrack | null {
     if (this.auto.length === 0) return null;
     const [first, ...rest] = this.auto;
     this.auto = rest;
     return structuredClone(first);
+  }
+
+  consumeAutoExcluding(excluded: ReadonlySet<string>): CatalogTrack | null {
+    while (this.auto.length > 0) {
+      const [first, ...rest] = this.auto;
+      this.auto = rest;
+      if (!excluded.has(getTrackKey(first))) return structuredClone(first);
+    }
+    return null;
   }
 
   next(): CatalogTrack | null {

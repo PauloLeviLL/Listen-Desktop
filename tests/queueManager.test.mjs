@@ -72,6 +72,15 @@ test('clear manual keeps auto', () => {
   assert.equal(q.snapshot().auto.length, 1);
 });
 
+test('clear auto keeps manual queue intact', () => {
+  const q = new QueueManager();
+  q.addManual(track('youtube', 'manual'));
+  q.setAuto([track('youtube', 'auto')]);
+  q.clearAuto();
+  assert.deepEqual(q.snapshot().manual.map((item) => item.externalId), ['manual']);
+  assert.deepEqual(q.snapshot().auto, []);
+});
+
 test('manual priority over auto', () => {
   const q = createQueueManager();
   q.addManual(track('yt', 'm'));
@@ -86,6 +95,45 @@ test('auto consumed when manual empty', () => {
   q.setAuto([track('yt', 'a'), track('yt', 'b')]);
   assert.equal(q.next().externalId, 'a');
   assert.equal(q.next().externalId, 'b');
+});
+
+test('Track Radio recommendations are consumed one at a time after the first is selected', () => {
+  const q = createQueueManager();
+  const original = track('youtube', 'original', 'Creep');
+  const recommendations = Array.from({ length: 5 }, (_, index) =>
+    track('youtube', `radio-${index + 1}`, `Recommendation ${index + 1}`));
+  q.setCurrentTrack(original);
+  q.setAuto(recommendations);
+
+  const first = recommendations[0];
+  assert.equal(q.removeAutoTrack(first), true);
+  q.setCurrentTrack(first);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [
+    'radio-2', 'radio-3', 'radio-4', 'radio-5',
+  ]);
+
+  const second = q.consumeAuto();
+  assert.equal(second.externalId, 'radio-2');
+  q.setCurrentTrack(second);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [
+    'radio-3', 'radio-4', 'radio-5',
+  ]);
+
+  const third = q.consumeAuto();
+  assert.equal(third.externalId, 'radio-3');
+  q.setCurrentTrack(third);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [
+    'radio-4', 'radio-5',
+  ]);
+});
+
+test('auto consumption skips rejected recommendations without consuming manual priority', () => {
+  const q = createQueueManager();
+  q.addManual(track('yt', 'manual'));
+  q.setAuto([track('yt', 'rejected'), track('yt', 'available')]);
+  const next = q.consumeAutoExcluding(new Set(['yt:rejected']));
+  assert.equal(next.externalId, 'available');
+  assert.equal(q.snapshot().manual[0].externalId, 'manual');
 });
 
 test('next null when both empty', () => {

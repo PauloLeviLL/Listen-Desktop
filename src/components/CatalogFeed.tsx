@@ -430,6 +430,7 @@ export const CatalogFeed = memo(function CatalogFeed({
     track: CatalogTrack,
     index: number,
     contextList: readonly CatalogTrack[],
+    setContextQueue = true,
   ) => {
     const key = getTrackKey(track);
     const isCurrent = currentTrackKey === key;
@@ -451,7 +452,7 @@ export const CatalogFeed = memo(function CatalogFeed({
       >
         <button
           type="button"
-          onClick={() => onPlayTrack(track, contextList)}
+          onClick={() => setContextQueue ? onPlayTrack(track, contextList) : onPlayTrack(track)}
           className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
         >
           <span className="w-6 text-center text-xs tabular-nums text-zinc-400">
@@ -806,7 +807,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                 </p>
               ) : (
                 searchTracks.map((track, idx) =>
-                  renderTrackRow(track, idx, searchTracks),
+                  renderTrackRow(track, idx, searchTracks, false),
                 )
               )}
             </section>
