@@ -57,6 +57,7 @@ export interface PlaybackManagerOptions {
   onEnded?: (track: CatalogTrack) => void;
   onError?: (message: string, track: CatalogTrack | null) => void;
   onUnavailable?: (message: string, track: CatalogTrack | null) => void;
+  onDefinitiveFailure?: (message: string, track: CatalogTrack) => void;
 }
 
 function describeHtmlAudioError(err: MediaError | null | undefined): string {
@@ -360,16 +361,19 @@ export class PlaybackManager {
   public notifyEmbedFailure(
     message: string,
     track: CatalogTrack | null,
-    kind: 'error' | 'unavailable',
+    kind: 'error' | 'unavailable' | 'definitive',
   ): void {
-    if (this.modality !== 'YOUTUBE EMBED') return;
-    const targetTrack = track ?? this.currentTrack;
-    if (!targetTrack) return;
+    if (this.modality !== 'YOUTUBE EMBED' || !track || !this.currentTrack) return;
+    if (getTrackKey(this.currentTrack) !== getTrackKey(track)) return;
+    const targetTrack = track;
     this.currentTrack = targetTrack;
     this.modality = 'UNAVAILABLE';
-    this.state = kind;
+    this.state = kind === 'definitive' ? 'unavailable' : kind;
     this.errorMessage = message;
-    if (kind === 'unavailable') {
+    if (kind === 'definitive') {
+      this.options.onUnavailable?.(message, targetTrack);
+      this.options.onDefinitiveFailure?.(message, targetTrack);
+    } else if (kind === 'unavailable') {
       this.options.onUnavailable?.(message, targetTrack);
     } else {
       this.options.onError?.(message, targetTrack);

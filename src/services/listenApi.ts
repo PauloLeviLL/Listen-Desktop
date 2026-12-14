@@ -30,6 +30,13 @@ export interface PlaybackResolutionResponse {
   downloadReason?: string | null;
 }
 
+export interface TrackRadioResponse {
+  seed: CatalogTrack;
+  recommendations: CatalogTrack[];
+  count: number;
+  hasMore: boolean;
+}
+
 export interface CatalogTrack {
   provider: string;
   externalId: string;
@@ -1158,6 +1165,52 @@ export async function getRecommendations(
       return {
         shelves: Array.isArray(data?.shelves) ? data.shelves : [],
         albums: Array.isArray(data?.albums) ? data.albums : [],
+      };
+    },
+    forceRefresh,
+  );
+}
+
+export async function getTrackRecommendations(
+  provider: string,
+  externalId: string,
+  limit = 20,
+  exclude: string[] = [],
+  forceRefresh = false,
+  signal?: AbortSignal,
+): Promise<TrackRadioResponse> {
+  const params = new URLSearchParams();
+  const excludeIdentifiers = exclude.map((key) => {
+    const [providerPart, ...rest] = key.split(':');
+    const externalIdPart = rest.join(':');
+    return `${providerPart}::${externalIdPart}`;
+  });
+
+  params.set('provider', provider);
+  params.set('externalId', externalId);
+  params.set('limit', String(limit));
+  if (excludeIdentifiers.length > 0) params.set('exclude', excludeIdentifiers.join(','));
+
+  const baseKey = `recs:track:${provider}:${externalId}:${limit}:${excludeIdentifiers.join(',')}`;
+  const key = forceRefresh ? `${baseKey}:refresh` : baseKey;
+
+  return cachedSingleFlight(
+    key,
+    (payload) => (payload.recommendations.length > 0 ? 5 * 60 * 1000 : 0),
+    async () => {
+      const res = await fetch(`${API_BASE_URL}/api/recommendations/track?${params.toString()}`, {
+        headers: authHeaders(),
+        signal,
+      });
+      const data = await readJsonSafe<TrackRadioResponse>(res, 'Falha ao carregar rádio da faixa');
+      if (!data?.seed || typeof data.seed.provider !== 'string' || typeof data.seed.externalId !== 'string' || typeof data.seed.title !== 'string') {
+        throw new Error('A API retornou uma resposta inválida para o rádio da faixa (seed ausente ou incompleto).');
+      }
+      return {
+        seed: data.seed,
+        recommendations: Array.isArray(data.recommendations) ? data.recommendations : [],
+        count: typeof data.count === 'number' ? data.count : 0,
+        hasMore: Boolean(data.hasMore),
       };
     },
     forceRefresh,

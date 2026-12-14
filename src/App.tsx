@@ -68,6 +68,10 @@ import {
   type RecommendedAlbum,
   type RepeatMode,
 } from './services/listenApi';
+import { useQueueBridge } from './hooks/useQueueBridge';
+import { TrackRadioLoader } from './services/trackRadio';
+import { PlaybackFailureRecovery } from './services/playbackFailureRecovery';
+import { TRACK_RADIO_ENABLED } from './config/trackRadio';
 import {
   cacheAudioFromStream,
   downloadedRecordToCatalogTrack,
@@ -145,7 +149,7 @@ export function App() {
 
   const playbackManagerRef = useRef<PlaybackManager | null>(null);
   const embedAdapterRef = useRef<ListenYouTubeEmbedAdapter | null>(null);
-  const queueRef = useRef<CatalogTrack[]>([]);
+  const currentTrackSyncRef = useRef<string | null>(null);
   const currentTrackRef = useRef<CatalogTrack | null>(null);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
@@ -193,7 +197,10 @@ export function App() {
   const [activePlaylist, setActivePlaylist] = useState<PlaylistDetail | null>(null);
   const [creatingPlaylistPage, setCreatingPlaylistPage] = useState(false);
 
-  const [queue, setQueue] = useState<CatalogTrack[]>([]);
+  const queueBridge = useQueueBridge([]);
+  const queue = queueBridge.manual;
+  const trackRadioLoaderRef = useRef(new TrackRadioLoader());
+  const playbackFailureRecoveryRef = useRef(new PlaybackFailureRecovery(8));
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
   const [playbackState, setPlaybackState] = useState<PlaybackLifecycleState>('idle');
   const [playbackModality, setPlaybackModality] =
@@ -274,12 +281,28 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    queueRef.current = queue;
-  }, [queue]);
+    currentTrackRef.current = currentTrack;
+    const last = currentTrackSyncRef.current;
+    const next = currentTrack ? getTrackKey(currentTrack) : null;
+    if (last === next) return;
+    currentTrackSyncRef.current = next;
+    queueBridge.setCurrentTrack(currentTrack);
+  }, [currentTrack, queueBridge]);
 
   useEffect(() => {
-    currentTrackRef.current = currentTrack;
-  }, [currentTrack]);
+    if (!TRACK_RADIO_ENABLED) return;
+    const loader = trackRadioLoaderRef.current;
+    void loader.load(currentTrack, queueBridge.manager);
+    return () => {
+      loader.cancel();
+    };
+  }, [currentTrack, queueBridge.manager]);
+
+  useEffect(() => {
+    if (!TRACK_RADIO_ENABLED) return;
+    const loader = trackRadioLoaderRef.current;
+    void loader.ensureLoaded(currentTrack, queueBridge.manager);
+  }, [currentTrack, queueBridge.manager, queueBridge.auto.length]);
 
   useEffect(() => {
     currentTimeRef.current = currentTime;
@@ -399,7 +422,7 @@ export function App() {
         positionSeconds: Math.max(0, Math.floor(effectivePos)),
         shuffle,
         repeatMode: repeat,
-        queue: queue.filter((item) => !item.isLocal),
+        queue: queueBridge.manual.filter((item) => !item.isLocal),
       }).catch(() => {});
     },
     [currentUser, currentTrack, currentTime, shuffle, repeat, queue],
@@ -469,7 +492,7 @@ export function App() {
   }, [pushTrackToHistory]);
 
   const playTrackItem = useCallback(
-    async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[]) => {
+    async (track: CatalogTrack, nextQueue?: readonly CatalogTrack[], newPlaybackSession = true) => {
       const manager = playbackManagerRef.current;
       if (!manager) return;
 
@@ -478,7 +501,7 @@ export function App() {
       const currentTrackKey = activeTrack ? getTrackKey(activeTrack) : null;
 
       if (nextQueue && nextQueue.length > 0) {
-        setQueue([...nextQueue]);
+        queueBridge.setManual([...nextQueue]);
       }
 
       const snap = manager.getSnapshot();
@@ -490,6 +513,11 @@ export function App() {
       ) {
         await manager.togglePlayPause();
         return;
+      }
+
+      if (newPlaybackSession) {
+        playbackFailureRecoveryRef.current.beginSession();
+        trackRadioLoaderRef.current.beginPlaybackSession(track);
       }
 
       if (activeTrack && snap.currentTime > 0) {
@@ -536,7 +564,25 @@ export function App() {
   const handleNext = useCallback(
     (auto = false) => {
       const active = currentTrackRef.current;
-      const list = queueRef.current;
+      const list = queue;
+
+      if (TRACK_RADIO_ENABLED && list.length === 0) {
+        const nextTrack = queueBridge.nextExcluding(playbackFailureRecoveryRef.current.rejectedKeys());
+        if (nextTrack) {
+          if (active) {
+            const snap = playbackManagerRef.current?.getSnapshot();
+            flushTrackTelemetryRef.current(
+              active,
+              snap?.currentTime || currentTimeRef.current,
+              snap?.duration || durationRef.current,
+              auto,
+            );
+          }
+          void playTrackItem(nextTrack, undefined, false);
+          return;
+        }
+      }
+
       if (!active || list.length === 0) return;
 
       const snap = playbackManagerRef.current?.getSnapshot();
@@ -549,17 +595,18 @@ export function App() {
 
       if (auto && repeatRef.current === 'one') {
         reportedCompletionKeyRef.current = null;
-        void playTrackItem(active);
+        void playTrackItem(active, undefined, false);
         return;
       }
 
       const activeTrackKey = getTrackKey(active);
+      const rejected = playbackFailureRecoveryRef.current.rejectedKeys();
 
       if (shuffleRef.current) {
-        const candidates = list.filter((t) => getTrackKey(t) !== activeTrackKey);
+        const candidates = list.filter((t) => getTrackKey(t) !== activeTrackKey && !rejected.has(getTrackKey(t)));
         if (candidates.length > 0) {
           const picked = candidates[Math.floor(Math.random() * candidates.length)];
-          void playTrackItem(picked);
+          void playTrackItem(picked, undefined, false);
           return;
         }
       }
@@ -572,10 +619,13 @@ export function App() {
         return;
       }
 
-      const nextIndex = idx >= 0 ? (idx + 1) % list.length : 0;
-      void playTrackItem(list[nextIndex]);
+      const candidates = list.filter((t) => !rejected.has(getTrackKey(t)));
+      if (candidates.length === 0) return;
+      const candidateIndex = candidates.findIndex((t) => getTrackKey(t) === activeTrackKey);
+      const nextIndex = candidateIndex >= 0 ? (candidateIndex + 1) % candidates.length : 0;
+      void playTrackItem(candidates[nextIndex], undefined, false);
     },
-    [playTrackItem],
+    [playTrackItem, queue, queueBridge],
   );
 
   useEffect(() => {
@@ -652,6 +702,7 @@ export function App() {
         }
       },
       onPlay: (track, modality, fromLocalDisk) => {
+        playbackFailureRecoveryRef.current.markPlaying();
         if (playbackStartAtRef.current !== null) {
           recordPerformance('playback_request_to_play', performance.now() - playbackStartAtRef.current, {
             modality,
@@ -708,6 +759,32 @@ export function App() {
         setIsPlaying(false);
         setError(msg);
       },
+      onDefinitiveFailure: (message, failedTrack) => {
+        const active = currentTrackRef.current;
+        const decision = playbackFailureRecoveryRef.current.rejectIfCurrent(
+          getTrackKey(failedTrack),
+          active ? getTrackKey(active) : null,
+        );
+        if (!decision) return;
+        if (decision.duplicate || !decision.canAdvance) return;
+        trackRadioLoaderRef.current.rejectTrack(failedTrack);
+        const rejected = playbackFailureRecoveryRef.current.rejectedKeys();
+
+        const nextManual = queueBridge.nextManualAfterCurrentExcluding(
+          rejected,
+          shuffleRef.current,
+          repeatRef.current === 'all',
+        );
+        let next = nextManual;
+        if (!next && TRACK_RADIO_ENABLED) next = queueBridge.nextExcluding(rejected);
+        if (!next) {
+          setIsPlaying(false);
+          setError(message);
+          return;
+        }
+        setError(message);
+        void playTrackItem(next, undefined, false);
+      },
     });
 
     const embedAdapter = new ListenYouTubeEmbedAdapter({
@@ -731,6 +808,9 @@ export function App() {
       },
       onUnavailable: (msg, track) => {
         manager.notifyEmbedFailure(msg, track, 'unavailable');
+      },
+      onDefinitiveUnavailable: (msg, track) => {
+        manager.notifyEmbedFailure(msg, track, 'definitive');
       },
     });
 
@@ -805,7 +885,7 @@ export function App() {
 
     if (sessionData) {
       if (sessionData.queue.length > 0) {
-        setQueue(sessionData.queue);
+        queueBridge.setManual(sessionData.queue);
       }
       if (sessionData.currentTrack) {
         setCurrentTrack(sessionData.currentTrack);
@@ -851,7 +931,7 @@ export function App() {
         .then((trendingData) => {
           if (!active) return;
           setTrendingTracks(trendingData);
-          setQueue((prev) => (prev.length === 0 ? trendingData : prev));
+          if (queue.length === 0) queueBridge.setManual(trendingData);
           recordPerformance('home_data_ready', performance.now() - startedAt, { items: trendingData.length });
         })
         .catch((err) => {
@@ -1292,52 +1372,34 @@ export function App() {
 
   const handleQueueTrack = useCallback(
     (track: CatalogTrack, playNext = false) => {
-      const key = getTrackKey(track);
-      setQueue((prev) => {
-        const filtered = prev.filter((item) => getTrackKey(item) !== key);
-        if (!playNext) {
-          return [...filtered, track];
-        }
-        const currIdx = currentTrack
-          ? filtered.findIndex((item) => getTrackKey(item) === getTrackKey(currentTrack))
-          : -1;
-        const insertAt = currIdx >= 0 ? currIdx + 1 : 0;
-        const next = [...filtered];
-        next.splice(insertAt, 0, track);
-        return next;
-      });
+      if (playNext) queueBridge.addManualNext(track);
+      else queueBridge.addManual(track);
       notify(playNext ? `"${track.title}" toca a seguir` : `"${track.title}" adicionada à fila`);
     },
-    [currentTrack, notify],
+    [queueBridge, notify],
   );
 
   const handleQueueShelf = useCallback(
     (tracks: readonly CatalogTrack[]) => {
       if (tracks.length === 0) return;
-      setQueue((prev) => {
-        const existing = new Set(prev.map((item) => getTrackKey(item)));
-        const additions = tracks.filter((item) => !existing.has(getTrackKey(item)));
-        return prev.length === 0 ? [...tracks] : [...prev, ...additions];
-      });
+      const existing = new Set(queue.map((item) => getTrackKey(item)));
+      const additions = tracks.filter((item) => !existing.has(getTrackKey(item)));
+      if (queue.length === 0) queueBridge.setManual([...tracks]);
+      else additions.forEach((track) => queueBridge.addManual(track));
       notify(`${tracks.length} recomendações adicionadas à fila`);
     },
-    [notify],
+    [queue, queueBridge, notify],
   );
 
   const handleMoveQueueItem = useCallback((index: number, direction: -1 | 1) => {
-    setQueue((prev) => {
-      const target = index + direction;
-      if (index < 0 || target < 0 || target >= prev.length) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(index, 1);
-      next.splice(target, 0, moved);
-      return next;
-    });
-  }, []);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= queue.length) return;
+    queueBridge.reorderManual(index, target);
+  }, [queue.length, queueBridge]);
 
   const handleRemoveQueueItem = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, idx) => idx !== index));
-  }, []);
+    queueBridge.removeManual(index);
+  }, [queueBridge]);
 
   const handlePrev = useCallback(() => {
     if (!currentTrack || queue.length === 0) return;

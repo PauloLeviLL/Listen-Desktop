@@ -84,6 +84,11 @@ export interface ListenYouTubeEmbedAdapterCallbacks {
   onEnded?: (track: CatalogTrack) => void;
   onError?: (message: string, track: CatalogTrack | null) => void;
   onUnavailable?: (message: string, track: CatalogTrack | null) => void;
+  onDefinitiveUnavailable?: (message: string, track: CatalogTrack) => void;
+}
+
+export function isDefinitiveYouTubePlaybackError(code: number): boolean {
+  return code === 2 || code === 100 || code === 101 || code === 150;
 }
 
 export function extractYouTubeVideoId(
@@ -337,13 +342,16 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
               window.clearTimeout(timeoutId);
               const message = describeYouTubeError(event.data);
               this.stopProgressLoop();
+              const failedTrack = this.activeTrack;
+              const definitive = isDefinitiveYouTubePlaybackError(event.data);
+              if (failedTrack && definitive) this.callbacks.onDefinitiveUnavailable?.(message, failedTrack);
               if (!settled) {
                 settled = true;
                 this.readyPromise = null;
                 reject(new Error(message));
                 return;
               }
-              if (event.data === 101 || event.data === 150 || event.data === 100) {
+              if (definitive) {
                 this.callbacks.onUnavailable?.(message, this.activeTrack);
               } else {
                 this.callbacks.onError?.(message, this.activeTrack);
