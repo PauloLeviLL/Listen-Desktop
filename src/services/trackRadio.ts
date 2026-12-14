@@ -40,6 +40,16 @@ function isUsableRecommendation(track: CatalogTrack | null | undefined): track i
   );
 }
 
+const discoveryNotStartedReasons = new Set([
+  'feature-disabled',
+  'seed-artist-mbid-unavailable',
+  'seed-identity-ambiguous',
+  'musicbrainz-no-exact-match',
+  'musicbrainz-no-recordings',
+  'musicbrainz-ambiguous-artist',
+  'seed-outside-root-neighborhood',
+]);
+
 export class TrackRadioLoader {
   private currentVersion = 0;
   private controller: AbortController | null = null;
@@ -163,7 +173,7 @@ export class TrackRadioLoader {
         reason: currentTrack.isLocal ? 'local-track' : 'missing-provider-reference',
       });
       this.requestedSeeds.add(seedKey);
-      this.hasMoreBySeed.set(seedKey, false);
+      this.hasMoreBySeed.delete(seedKey);
       return { status: 'skipped', added: 0 };
     }
     if (this.loading) {
@@ -297,11 +307,15 @@ export class TrackRadioLoader {
         currentTrackOrigin: 'track-radio-loader',
       });
       const hasMoreForSeed = response.hasMore || response.hasCandidatesToProcess === true;
+      const discoverySucceeded = response.source === 'listenbrainz-lb-radio'
+        || response.reason === 'no-valid-listenbrainz-candidates';
+      const discoveryNotStarted = discoveryNotStartedReasons.has(response.reason ?? '');
       if (response.temporarilyUnavailable) {
         this.providerUnavailable = true;
         this.hasMoreBySeed.delete(seedKey);
       }
-      else this.hasMoreBySeed.set(seedKey, hasMoreForSeed);
+      else if (discoverySucceeded) this.hasMoreBySeed.set(seedKey, hasMoreForSeed);
+      else this.hasMoreBySeed.delete(seedKey);
       this.requestedSeeds.add(seedKey);
       if (recs.length === 0 && response.hasCandidatesToProcess && !response.temporarilyUnavailable
         && !this.pendingLoad) {
@@ -311,7 +325,9 @@ export class TrackRadioLoader {
       if (!hasPendingSwap) {
         this.setUiState(response.temporarilyUnavailable ? 'unavailable'
           : updatedQueue.auto.length > 0 ? 'loaded'
-          : hasMoreForSeed ? 'empty' : 'exhausted', seedKey);
+          : hasMoreForSeed ? 'empty'
+          : discoverySucceeded ? 'exhausted'
+          : discoveryNotStarted ? 'idle' : 'error', seedKey);
       }
       console.info('[TrackRadio] loaded', {
         requestId,
@@ -352,7 +368,8 @@ export class TrackRadioLoader {
         return { status: 'unavailable', added: 0 };
       }
       if (err instanceof TrackRadioSeedNotFoundError) {
-        this.hasMoreBySeed.set(seedKey, false);
+        this.hasMoreBySeed.delete(seedKey);
+        this.requestedSeeds.add(seedKey);
         this.setUiState('not-found', seedKey);
         return { status: 'not-found', added: 0 };
       }
@@ -429,6 +446,10 @@ export class TrackRadioLoader {
     }
       if (this.hasMoreBySeed.get(seedKey) === false) {
       console.info('[TrackRadio] refill skipped', { seed: seedKey, autoQueueSize, reason: 'source-exhausted-for-seed' });
+      return { status: 'skipped', added: 0 };
+    }
+    if (this.requestedSeeds.has(seedKey) && !this.hasMoreBySeed.has(seedKey)) {
+      console.info('[TrackRadio] refill skipped', { seed: seedKey, autoQueueSize, reason: 'discovery-not-started-or-seed-unavailable' });
       return { status: 'skipped', added: 0 };
     }
     if (autoQueueSize > threshold) {

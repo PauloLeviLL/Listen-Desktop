@@ -1270,7 +1270,7 @@ export async function getTrackRecommendations(
           source: typeof data?.source === 'string' ? data.source : 'missing',
           apiReason: data?.reason,
         });
-        return { seed: data?.seed as CatalogTrack, recommendations: [], count: 0, hasMore: false, source: 'none', reason: data?.reason ?? 'untrusted-source' };
+        throw new Error('A API retornou recomendações sem proveniência ListenBrainz validada.');
       }
       if (!data?.seed || typeof data.seed.provider !== 'string' || typeof data.seed.externalId !== 'string' || typeof data.seed.title !== 'string') {
         throw new Error('A API retornou uma resposta inválida para o rádio da faixa (seed ausente ou incompleto).');
@@ -1307,7 +1307,7 @@ export async function recordListeningEvent(
 }
 
 export async function recordSearchQuery(query: string): Promise<void> {
-  const res = await fetch(`${API_BASE_URL}/api/recommendations/search-query`, {
+  const res = await fetch(`${API_BASE_URL}/api/library/searches`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1315,7 +1315,6 @@ export async function recordSearchQuery(query: string): Promise<void> {
     },
     body: JSON.stringify({ query }),
   });
-  if (res.status === 404) return;
   await readJsonSafe<unknown>(res, 'Falha ao registrar busca');
 }
 

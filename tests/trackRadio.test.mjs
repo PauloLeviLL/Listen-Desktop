@@ -69,7 +69,7 @@ test('production feature flag defaults on and recognizes explicit disable values
   assert.equal(isTrackRadioEnabled('0'), false);
 });
 
-test('rejects old response without a verified discovery source', async () => {
+test('rejects old response without a verified discovery source without treating it as empty', async () => {
   const q = new QueueManager();
   const loader = new TrackRadioLoader();
   const seed = track('youtube', 'legacy-cache-seed');
@@ -78,7 +78,7 @@ test('rejects old response without a verified discovery source', async () => {
   }) });
 
   const result = await loader.load(seed, q);
-  assert.equal(result.status, 'loaded');
+  assert.equal(result.status, 'error');
   assert.equal(result.added, 0);
   assert.deepEqual(q.snapshot().auto, []);
 });
@@ -540,6 +540,46 @@ test('completed empty discovery transitions UI state to exhausted without error'
   assert.equal(result.status, 'loaded');
   assert.equal(result.added, 0);
   assert.equal(loader.getState().status, 'exhausted');
+});
+
+test('empty responses that did not start discovery are not treated as exhausted', async () => {
+  for (const reason of ['seed-artist-mbid-unavailable', 'feature-disabled', 'seed-outside-root-neighborhood']) {
+    const q = new QueueManager();
+    const loader = new TrackRadioLoader();
+    const seed = track('yt', `not-started-${reason}`);
+    let requests = 0;
+    loader.beginPlaybackSession(seed);
+    globalThis.fetch = async () => {
+      requests += 1;
+      return { ok: true, status: 200, text: async () => JSON.stringify({
+        source: 'none', reason, seed, recommendations: [], count: 0, hasMore: false,
+        hasCandidatesToProcess: false, temporarilyUnavailable: false,
+      }) };
+    };
+
+    const result = await loader.load(seed, q);
+    assert.equal(result.status, 'loaded');
+    assert.equal(loader.getState().status, 'idle');
+    assert.equal((await loader.ensureLoaded(seed, q)).status, 'skipped');
+    assert.equal(requests, 1);
+  }
+});
+
+test('partial recommendations remain queued when discovery reports temporary unavailability', async () => {
+  const q = new QueueManager();
+  const loader = new TrackRadioLoader();
+  const seed = track('yt', 'partial-temporary-seed');
+  const candidate = track('yt', 'partial-temporary-candidate');
+  globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({
+    source: 'listenbrainz-lb-radio', reason: 'youtube-temporarily-unavailable', seed,
+    recommendations: [candidate], count: 1, hasMore: false, temporarilyUnavailable: true,
+  }) });
+
+  const result = await loader.load(seed, q);
+
+  assert.equal(result.added, 1);
+  assert.deepEqual(q.snapshot().auto.map((item) => item.externalId), [candidate.externalId]);
+  assert.equal(loader.getState().status, 'unavailable');
 });
 
 test('automatic queue remains pending while Track Radio request is in flight', async () => {
