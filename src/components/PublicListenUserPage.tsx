@@ -35,6 +35,7 @@ interface PublicListenUserPageProps {
   onToggleLike: (track: CatalogTrack) => void;
   isAuthenticated?: boolean;
   isOwnProfile?: boolean;
+  onOpenAccountSettings?: () => void;
 }
 
 export type PublicProfileSectionState<T> = {
@@ -604,6 +605,7 @@ export function PublicListenUserPage({
   onToggleLike,
   isAuthenticated = false,
   isOwnProfile = false,
+  onOpenAccountSettings,
 }: PublicListenUserPageProps) {
   const [topTracks, retryTopTracks] = useProfileSection(username, loadTopTracks);
   const [playlists, retryPlaylists] = useProfileSection(username, loadPlaylists);
@@ -620,7 +622,7 @@ export function PublicListenUserPage({
   const [followRetryCount, setFollowRetryCount] = useState(0);
   const [followBusy, setFollowBusy] = useState(false);
   const followRequestGuardRef = useRef<FollowedTrackLikersRequestGuard>(new FollowedTrackLikersRequestGuard());
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuState, setMenuState] = useState<{ username: string; open: boolean }>({ username: '', open: false });
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const followersRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -633,6 +635,7 @@ export function PublicListenUserPage({
     ? followStatusState
     : { username, status: 'loading' as const, initialIsFollowing: false, isFollowing: false };
   const knownFollow = visibleFollowState.status === 'loaded' ? visibleFollowState : null;
+  const menuOpen = menuState.username === username && menuState.open;
   const displayedFollowersCount = profile
     ? profile.followersCount
       - (knownFollow?.initialIsFollowing ? 1 : 0)
@@ -687,13 +690,14 @@ export function PublicListenUserPage({
 
   useEffect(() => {
     if (!menuOpen) return;
+    const closeMenu = () => setMenuState({ username, open: false });
     const onDocClick = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
+        closeMenu();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape') closeMenu();
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKeyDown);
@@ -701,7 +705,7 @@ export function PublicListenUserPage({
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, username]);
 
   const handleToggleFollow = () => {
     if (followBusy || !knownFollow) return;
@@ -714,7 +718,7 @@ export function PublicListenUserPage({
             ? { ...prev, isFollowing: nextIsFollowing }
             : prev,
         );
-        setMenuOpen(false);
+        setMenuState({ username, open: false });
       })
       .catch(() => {
         // Mantém o estado visual anterior quando a API falha.
@@ -764,27 +768,12 @@ export function PublicListenUserPage({
   ];
 
   return (
-    <main
-      ref={scrollContainerRef}
-      onScroll={handleScroll}
-      className="relative z-10 min-w-0 flex-1 scroll-smooth overflow-y-auto bg-[#0B0B0D]"
-    >
-      <div
-        aria-hidden={!isStickyHeaderVisible}
-        className={`sticky top-15.5 z-30 flex items-center justify-between border-b border-[#222226] bg-[#0B0B0D]/80 px-6 py-3.5 backdrop-blur-xl transition-all duration-200 ${
-          isStickyHeaderVisible
-            ? 'translate-y-0 opacity-100'
-            : 'pointer-events-none h-0 -translate-y-2 overflow-hidden border-none py-0 opacity-0'
-        }`}
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <main
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="relative z-10 min-h-0 min-w-0 flex-1 scroll-smooth overflow-y-auto bg-[#0B0B0D]"
       >
-        <h2 className="truncate text-lg font-bold tracking-tight text-white">{displayName}</h2>
-        {publicPlaylistsCount !== null && (
-          <span className="ml-4 shrink-0 text-xs whitespace-nowrap text-zinc-400">
-            {publicPlaylistsCount} playlists públicas
-          </span>
-        )}
-      </div>
-
       {isLoading ? (
         <section className="border-b border-[#222226] bg-[#121215] px-6 pt-24 pb-6">
           <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-end">
@@ -838,34 +827,77 @@ export function PublicListenUserPage({
                   </Fragment>
                 ))}
               </div>
-              {canFollow && (
-                visibleFollowState.status === 'error' ? (
-                  <button
-                    type="button"
-                    onClick={retryFollowStatus}
-                    disabled={followBusy}
-                    className="mt-4 inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60"
-                  >
-                    Tentar novamente
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleToggleFollow}
-                    disabled={followBusy || visibleFollowState.status !== 'loaded'}
-                    className={
-                      knownFollow?.isFollowing
-                        ? 'mt-4 inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60'
-                        : 'mt-4 inline-flex min-h-10 items-center rounded-full bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-zinc-200 disabled:opacity-60'
-                    }
-                  >
-                    {visibleFollowState.status === 'loading'
-                      ? 'Carregando…'
-                      : knownFollow?.isFollowing
-                        ? 'Seguindo'
-                        : 'Seguir'}
-                  </button>
-                )
+              {(canFollow || (isOwnProfile && isAuthenticated && onOpenAccountSettings)) && (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                  {canFollow && (
+                    visibleFollowState.status === 'error' ? (
+                      <button
+                        type="button"
+                        onClick={retryFollowStatus}
+                        disabled={followBusy}
+                        className="inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60"
+                      >
+                        Tentar novamente
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleToggleFollow}
+                        disabled={followBusy || visibleFollowState.status !== 'loaded'}
+                        className={
+                          knownFollow?.isFollowing
+                            ? 'inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60'
+                            : 'inline-flex min-h-10 items-center rounded-full bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-zinc-200 disabled:opacity-60'
+                        }
+                      >
+                        {visibleFollowState.status === 'loading'
+                          ? 'Carregando…'
+                          : knownFollow?.isFollowing
+                            ? 'Seguindo'
+                            : 'Seguir'}
+                      </button>
+                    )
+                  )}
+                  {canFollow && (
+                    <div ref={menuRef} className="relative">
+                      <button
+                        type="button"
+                        title="Mais opções"
+                        aria-label="Mais opções"
+                        aria-expanded={menuOpen}
+                        onClick={() => setMenuState({ username, open: !menuOpen })}
+                        className="inline-flex size-10 items-center justify-center rounded-full border border-[#26262E] bg-[#141418] text-zinc-200 transition-colors hover:bg-[#222228]"
+                      >
+                        <MoreHorizontal className="size-5" />
+                      </button>
+                      {menuOpen && knownFollow?.isFollowing && (
+                        <div className="absolute top-full right-0 left-auto z-20 mt-2 w-52 rounded-xl border border-[#26262E] bg-[#141418] py-1.5 shadow-2xl sm:right-auto sm:left-0">
+                          <button
+                            type="button"
+                            onClick={handleToggleFollow}
+                            disabled={followBusy}
+                            className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-zinc-200 transition-colors hover:bg-[#222228] disabled:opacity-60"
+                          >
+                            <UserMinus className="size-4 text-zinc-400" aria-hidden="true" />
+                            Deixar de seguir
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {isOwnProfile && isAuthenticated && onOpenAccountSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAccountSettings}
+                      title="Configurações da conta"
+                      aria-label="Configurações da conta"
+                      className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-200 transition-colors hover:bg-[#222228]"
+                    >
+                      <Settings className="size-4" aria-hidden="true" />
+                      Configurações
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -883,34 +915,6 @@ export function PublicListenUserPage({
           >
             <ArrowLeft className="size-5" />
           </button>
-          <button type="button" title="Editar perfil" aria-label="Editar perfil" className={ghostActionClassName}>
-            <Settings className="size-5" />
-          </button>
-          <div ref={menuRef} className="relative">
-            <button
-              type="button"
-              title="Mais opções"
-              aria-label="Mais opções"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((prev) => !prev)}
-              className={ghostActionClassName}
-            >
-              <MoreHorizontal className="size-5" />
-            </button>
-            {menuOpen && knownFollow?.isFollowing && (
-              <div className="absolute left-0 z-20 mt-2 w-52 rounded-xl border border-[#26262E] bg-[#141418] py-1.5 shadow-2xl">
-                <button
-                  type="button"
-                  onClick={handleToggleFollow}
-                  disabled={followBusy}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-zinc-200 transition-colors hover:bg-[#222228] disabled:opacity-60"
-                >
-                  <UserMinus className="size-4 text-zinc-400" aria-hidden="true" />
-                  Deixar de seguir
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
         {showingLikes ? (
@@ -947,6 +951,24 @@ export function PublicListenUserPage({
           </>
         )}
       </div>
-    </main>
+      </main>
+      <div
+        aria-hidden={!isStickyHeaderVisible}
+        className={`absolute inset-x-0 top-15.5 z-30 border-b border-[#222226] bg-[#0B0B0D] transition-all duration-200 ${
+          isStickyHeaderVisible
+            ? 'translate-y-0 opacity-100'
+            : 'pointer-events-none h-0 -translate-y-2 overflow-hidden border-none opacity-0'
+        }`}
+      >
+        <div className="flex w-full items-center justify-between px-6 py-3.5">
+          <h2 className="min-w-0 truncate text-lg font-bold tracking-tight text-white">{displayName}</h2>
+          {publicPlaylistsCount !== null && (
+            <span className="ml-4 shrink-0 text-xs whitespace-nowrap text-zinc-400">
+              {publicPlaylistsCount} playlists públicas
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

@@ -680,3 +680,49 @@ test('liked collection view renders its title and loading state', () => {
   assert.match(html, /<h2[^>]*>Músicas curtidas<\/h2>/);
   assert.match(html, /Carregando músicas curtidas/);
 });
+
+test('other profiles render the overflow menu next to the follow button in the header', () => {
+  const html = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });
+  const followIndex = html.indexOf('Carregando…');
+  const menuIndex = html.indexOf('Mais opções');
+  const contentIndex = html.indexOf('Músicas mais ouvidas');
+  assert.notEqual(followIndex, -1);
+  assert.notEqual(menuIndex, -1);
+  assert.ok(menuIndex > followIndex, 'overflow menu should follow the follow button');
+  assert.ok(menuIndex < contentIndex, 'overflow menu should stay in the profile header');
+  assert.doesNotMatch(html, /Configurações da conta/);
+});
+
+test('own profile renders the account settings gear instead of follow controls', () => {
+  let opens = 0;
+  const html = renderPublicPage({
+    isAuthenticated: true,
+    isOwnProfile: true,
+    onOpenAccountSettings: () => { opens += 1; },
+  });
+  assert.match(html, /aria-label="Configurações da conta"/);
+  assert.match(html, /Configurações/);
+  assert.doesNotMatch(html, /Mais opções/);
+  assert.doesNotMatch(html, /Carregando…/);
+  assert.equal(opens, 0);
+
+  const withoutHandler = renderPublicPage({ isAuthenticated: true, isOwnProfile: true });
+  assert.doesNotMatch(withoutHandler, /Configurações da conta/);
+
+  const anonymous = renderPublicPage({ isAuthenticated: false, isOwnProfile: false });
+  assert.doesNotMatch(anonymous, /Mais opções/);
+  assert.doesNotMatch(anonymous, /Configurações da conta/);
+});
+
+test('compact header is an opaque absolute band spanning the full panel width outside the scroller', () => {
+  const html = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });
+  assert.match(html, /<div class="relative flex min-h-0 min-w-0 flex-1 flex-col"><main/);
+  assert.match(html, /<main[^>]*class="[^"]*overflow-y-auto/);
+  assert.doesNotMatch(html, /\bsticky\b/);
+  const bandIndex = html.indexOf('absolute inset-x-0 top-15.5');
+  assert.notEqual(bandIndex, -1);
+  assert.ok(bandIndex > html.indexOf('</main>'), 'compact band should be a sibling of the scroller, not a child');
+  assert.match(html, /absolute inset-x-0 top-15\.5[^"]*bg-\[#0B0B0D\]/);
+  assert.match(html, /<div class="flex w-full items-center justify-between px-6 py-3\.5">/);
+  assert.doesNotMatch(html, /bg-\[#0B0B0D\]\/80/);
+});

@@ -1755,6 +1755,9 @@ export function App() {
     setIsArtistLoading(false);
     setActivePlaylist(null);
     setCreatingPlaylistPage(false);
+    setSearchQuery('');
+    setSearchOverview(EMPTY_OVERVIEW);
+    searchInputRef.current?.blur();
     setActivePublicUsername(cleanUsername);
     setActivePublicUser(null);
     setIsPublicUserLoading(true);
@@ -1796,6 +1799,9 @@ export function App() {
     setIsArtistLoading(false);
     setActivePlaylist(null);
     setCreatingPlaylistPage(false);
+    setSearchQuery('');
+    setSearchOverview(EMPTY_OVERVIEW);
+    searchInputRef.current?.blur();
     if (myPublicUsernameRef.current) {
       setActivePublicUsername(myPublicUsernameRef.current);
     }
@@ -2423,6 +2429,14 @@ export function App() {
               isPlaying={isPlaying}
               likedIds={likedIds}
               onBack={handleClosePublicUser}
+              onOpenAccountSettings={() => {
+                handleClosePublicUser();
+                setActiveAlbum(null);
+                setActiveArtist(null);
+                setActivePlaylist(null);
+                setCreatingPlaylistPage(false);
+                setAccountSettingsOpen(true);
+              }}
               isAuthenticated={Boolean(currentUser)}
               isOwnProfile={Boolean(
                 myPublicUsername
