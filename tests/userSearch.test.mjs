@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 await register('./ts-loader.mjs', import.meta.url);
 const listenApi = await import('../src/services/listenApi.ts');
 const { CatalogFeed } = await import('../src/components/CatalogFeed.tsx');
-const { PublicListenUserPage } = await import('../src/components/PublicListenUserPage.tsx');
+const { PublicListenUserPage, PublicProfileSectionFrame } = await import('../src/components/PublicListenUserPage.tsx');
 
 const TOKEN_STORAGE_KEY = 'listen.auth.token';
 
@@ -256,13 +256,110 @@ test('public user navigation displays and identifies the profile by username', (
     profile: publicUser('ana_listen', 'Ana Souza'),
     isLoading: false,
     error: null,
+    currentTrackKey: null,
+    isPlaying: false,
+    likedIds: new Set(),
     onBack() {},
     onRetry() {},
+    onPlayTrack() {},
+    onQueueTrack() {},
+    onToggleLike() {},
   }));
-  assert.match(html, /Usuário da Listen/);
+  assert.match(html, /Perfil público/);
   assert.match(html, /Ana Souza/);
   assert.match(html, /@ana_listen/);
   assert.doesNotMatch(html, /youtube-artist-ana/);
+});
+
+test('public profile sections render independent empty and retry states', () => {
+  const empty = renderToStaticMarkup(createElement(PublicProfileSectionFrame, {
+    title: 'Músicas curtidas',
+    state: { status: 'loaded', items: [] },
+    emptyMessage: 'Nenhuma curtida pública.',
+    onRetry() {},
+    children: () => null,
+  }));
+  const failed = renderToStaticMarkup(createElement(PublicProfileSectionFrame, {
+    title: 'Playlists públicas',
+    state: { status: 'error', items: [] },
+    emptyMessage: 'Nenhuma playlist pública.',
+    onRetry() {},
+    children: () => null,
+  }));
+  assert.match(empty, /Nenhuma curtida pública/);
+  assert.doesNotMatch(empty, /Tentar novamente/);
+  assert.match(failed, /Não foi possível carregar esta seção/);
+  assert.match(failed, /Tentar novamente/);
+  assert.doesNotMatch(failed, /Nenhuma playlist pública/);
+});
+
+test('public profile content services use the three public endpoints and preserve API ordering', async () => {
+  const fetchState = captureFetch();
+  const requests = [];
+  const responseData = {
+    'top-tracks': [
+      { provider: 'youtube', externalId: 'top-first', title: 'First', artist: 'Artist', album: '', durationSeconds: 180, artworkUrl: null },
+      { provider: 'youtube', externalId: 'top-second', title: 'Second', artist: 'Artist', album: '', durationSeconds: 200, artworkUrl: null },
+    ],
+    likes: [{ provider: 'youtube', externalId: 'liked-first', title: 'Liked', artist: 'Artist', album: '', durationSeconds: 190, artworkUrl: null }],
+    playlists: [{ id: 'public-playlist', name: 'Public Mix', description: 'Visible list', trackCount: 4, coverUrl: 'https://img.test/cover.jpg', updatedAtUtc: '2026-11-01T00:00:00Z' }],
+  };
+  fetchState.replace(async (url) => {
+    const parsed = new URL(String(url));
+    requests.push(parsed);
+    const section = parsed.pathname.split('/').at(-1);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ items: responseData[section], offset: 0, limit: 50, totalCount: responseData[section].length }),
+    };
+  });
+
+  try {
+    const [topTracks, likes, playlists] = await Promise.all([
+      listenApi.getPublicProfileTopTracks('public-content-user'),
+      listenApi.getPublicProfileLikes('public-content-user'),
+      listenApi.getPublicProfilePlaylists('public-content-user'),
+    ]);
+    assert.deepEqual(topTracks.items.map((track) => track.externalId), ['top-first', 'top-second']);
+    assert.equal(likes.items[0].title, 'Liked');
+    assert.equal(playlists.items[0].coverUrl, 'https://img.test/cover.jpg');
+    assert.deepEqual(requests.map((url) => url.pathname.split('/').at(-1)).sort(), ['likes', 'playlists', 'top-tracks']);
+    assert.ok(requests.every((url) => url.pathname.startsWith('/api/users/public-content-user/')));
+    assert.ok(requests.every((url) => url.searchParams.get('offset') === '0' && url.searchParams.get('limit') === '50'));
+    assert.ok(requests.every((url) => !url.pathname.includes('/api/playlists/')));
+  } finally {
+    fetchState.restore();
+  }
+});
+
+test('a failed public profile section does not prevent other sections from loading', async () => {
+  const fetchState = captureFetch();
+  fetchState.replace(async (url) => {
+    const section = new URL(String(url)).pathname.split('/').at(-1);
+    if (section === 'top-tracks') {
+      return { ok: false, status: 503, text: async () => JSON.stringify({ title: 'Top tracks unavailable' }) };
+    }
+    const items = section === 'likes'
+      ? [{ provider: 'youtube', externalId: 'independent-like', title: 'Independent', artist: 'Artist', album: '', durationSeconds: 180, artworkUrl: null }]
+      : [];
+    return { ok: true, status: 200, text: async () => JSON.stringify({ items, offset: 0, limit: 50, totalCount: items.length }) };
+  });
+
+  try {
+    const results = await Promise.allSettled([
+      listenApi.getPublicProfileTopTracks('isolated-sections-user'),
+      listenApi.getPublicProfileLikes('isolated-sections-user'),
+      listenApi.getPublicProfilePlaylists('isolated-sections-user'),
+    ]);
+    assert.equal(results[0].status, 'rejected');
+    assert.equal(results[1].status, 'fulfilled');
+    assert.equal(results[1].value.items[0].title, 'Independent');
+    assert.equal(results[2].status, 'fulfilled');
+    assert.deepEqual(results[2].value.items, []);
+  } finally {
+    fetchState.restore();
+  }
 });
 
 test('failed profile lookup can be retried and the retry loads the public profile', async () => {
@@ -293,8 +390,14 @@ test('failed profile lookup can be retried and the retry loads the public profil
       profile: null,
       isLoading: false,
       error: 'Não foi possível carregar este perfil público.',
+      currentTrackKey: null,
+      isPlaying: false,
+      likedIds: new Set(),
       onBack() {},
       onRetry() {},
+      onPlayTrack() {},
+      onQueueTrack() {},
+      onToggleLike() {},
     }));
     assert.match(failedMarkup, /Perfil indisponível/);
     assert.match(failedMarkup, /Tentar novamente/);
@@ -304,8 +407,14 @@ test('failed profile lookup can be retried and the retry loads the public profil
       profile,
       isLoading: false,
       error: null,
+      currentTrackKey: null,
+      isPlaying: false,
+      likedIds: new Set(),
       onBack() {},
       onRetry() {},
+      onPlayTrack() {},
+      onQueueTrack() {},
+      onToggleLike() {},
     }));
     assert.match(loadedMarkup, /Retry User/);
   } finally {

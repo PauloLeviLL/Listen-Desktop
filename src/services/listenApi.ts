@@ -179,6 +179,32 @@ export interface PublicListenUser {
   followingCount: number;
 }
 
+export interface PublicProfilePage<T> {
+  items: T[];
+  offset: number;
+  limit: number;
+  totalCount: number;
+}
+
+export interface PublicProfileTrack {
+  provider: string;
+  externalId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSeconds: number;
+  artworkUrl: string | null;
+}
+
+export interface PublicProfilePlaylist {
+  id: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  coverUrl: string | null;
+  updatedAtUtc: string;
+}
+
 export interface ListenUserSearchResponse {
   users: PublicListenUser[];
   offset: number;
@@ -1071,6 +1097,66 @@ export async function getPublicListenUser(
   const data = await readJsonSafe<PublicListenUser>(response, 'Falha ao carregar perfil público');
   if (!signal?.aborted) writeCache(cacheKey, data, 60 * 1000);
   return data;
+}
+
+async function getPublicProfilePage<T>(
+  username: string,
+  section: 'top-tracks' | 'likes' | 'playlists',
+): Promise<PublicProfilePage<T>> {
+  const normalizedUsername = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalizedUsername}:${section}`;
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const params = new URLSearchParams({ offset: '0', limit: '50' });
+    const response = await fetch(
+      `${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/${section}?${params.toString()}`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<PublicProfilePage<T>>(
+      response,
+      `Falha ao carregar ${section === 'top-tracks' ? 'músicas mais ouvidas' : section === 'likes' ? 'músicas curtidas' : 'playlists públicas'}`,
+    );
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      offset: typeof data?.offset === 'number' ? data.offset : 0,
+      limit: typeof data?.limit === 'number' ? data.limit : 50,
+      totalCount: typeof data?.totalCount === 'number' ? data.totalCount : 0,
+    };
+  });
+}
+
+export function getPublicProfileTopTracks(username: string): Promise<PublicProfilePage<PublicProfileTrack>> {
+  return getPublicProfilePage<PublicProfileTrack>(username, 'top-tracks');
+}
+
+export function getPublicProfileLikes(username: string): Promise<PublicProfilePage<PublicProfileTrack>> {
+  return getPublicProfilePage<PublicProfileTrack>(username, 'likes');
+}
+
+export function getPublicProfilePlaylists(username: string): Promise<PublicProfilePage<PublicProfilePlaylist>> {
+  return getPublicProfilePage<PublicProfilePlaylist>(username, 'playlists');
+}
+
+export function getPublicProfileFollowers(username: string): Promise<PublicProfilePage<PublicListenUser>> {
+  const normalizedUsername = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalizedUsername}:followers`;
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const params = new URLSearchParams({ offset: '0', limit: '50' });
+    const response = await fetch(
+      `${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/followers?${params.toString()}`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<PublicProfilePage<PublicListenUser> & { users?: PublicListenUser[] }>(
+      response,
+      'Falha ao carregar seguidores',
+    );
+    const items = Array.isArray(data?.users) ? data.users : Array.isArray(data?.items) ? data.items : [];
+    return {
+      items,
+      offset: typeof data?.offset === 'number' ? data.offset : 0,
+      limit: typeof data?.limit === 'number' ? data.limit : 50,
+      totalCount: typeof data?.totalCount === 'number' ? data.totalCount : items.length,
+    };
+  });
 }
 
 export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack[]> {

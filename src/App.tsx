@@ -2352,8 +2352,14 @@ export function App() {
               profile={activePublicUser}
               isLoading={isPublicUserLoading}
               error={publicUserError}
+              currentTrackKey={currentKey}
+              isPlaying={isPlaying}
+              likedIds={likedIds}
               onBack={handleClosePublicUser}
               onRetry={() => void handleOpenPublicUser(activePublicUsername)}
+              onPlayTrack={(track, list) => void playTrackItem(track, list)}
+              onQueueTrack={handleQueueTrack}
+              onToggleLike={(track) => void handleToggleLike(track)}
             />
           ) : activeAlbum ? (
             <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6 sm:p-7">
