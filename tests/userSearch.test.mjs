@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 await register('./ts-loader.mjs', import.meta.url);
 const listenApi = await import('../src/services/listenApi.ts');
 const { CatalogFeed } = await import('../src/components/CatalogFeed.tsx');
-const { PublicListenUserPage, PublicProfileSectionFrame } = await import('../src/components/PublicListenUserPage.tsx');
+const { PublicListenUserPage, PublicProfileSectionFrame, PublicPlaylistsSection, ProfileLikesView } = await import('../src/components/PublicListenUserPage.tsx');
 
 const TOKEN_STORAGE_KEY = 'listen.auth.token';
 
@@ -326,7 +326,9 @@ test('public profile content services use the three public endpoints and preserv
     assert.equal(playlists.items[0].coverUrl, 'https://img.test/cover.jpg');
     assert.deepEqual(requests.map((url) => url.pathname.split('/').at(-1)).sort(), ['likes', 'playlists', 'top-tracks']);
     assert.ok(requests.every((url) => url.pathname.startsWith('/api/users/public-content-user/')));
-    assert.ok(requests.every((url) => url.searchParams.get('offset') === '0' && url.searchParams.get('limit') === '50'));
+    assert.ok(requests.every((url) => url.searchParams.get('offset') === '0'));
+    assert.ok(requests.filter((url) => url.pathname.endsWith('/top-tracks')).every((url) => url.searchParams.get('limit') === '5'));
+    assert.ok(requests.filter((url) => !url.pathname.endsWith('/top-tracks')).every((url) => url.searchParams.get('limit') === '50'));
     assert.ok(requests.every((url) => !url.pathname.includes('/api/playlists/')));
   } finally {
     fetchState.restore();
@@ -421,4 +423,260 @@ test('failed profile lookup can be retried and the retry loads the public profil
     fetchState.restore();
     restoreToken();
   }
+});
+
+test('user search excludes the authenticated user by username without removing similar users', async () => {
+  const fetchState = captureFetch();
+  fetchState.replace(async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({
+      users: [
+        publicUser('ana_listen', 'Ana Souza'),
+        publicUser('anapaula', 'Ana Paula'),
+        publicUser('ana_01', 'Ana Souza'),
+      ],
+      offset: 0,
+      limit: 20,
+    }),
+  }));
+
+  try {
+    const filtered = await listenApi.searchListenUsers('ana-exclude-unique', undefined, 'ANA_LISTEN');
+    assert.deepEqual(filtered.map((user) => user.username), ['anapaula', 'ana_01']);
+
+    const unfiltered = await listenApi.searchListenUsers('ana-exclude-unique');
+    assert.deepEqual(unfiltered.map((user) => user.username), ['ana_listen', 'anapaula', 'ana_01']);
+  } finally {
+    fetchState.restore();
+  }
+});
+
+test('getMyPublicProfile uses the authenticated users/me endpoint', async () => {
+  const fetchState = captureFetch();
+  const restoreToken = captureStoredToken();
+  listenApi.setStoredToken('my-profile-token');
+  let requestedUrl = '';
+  let authorization = '';
+  fetchState.replace(async (url, options) => {
+    requestedUrl = String(url);
+    authorization = options.headers.Authorization;
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(publicUser('me_user', 'Me User')),
+    };
+  });
+
+  try {
+    const profile = await listenApi.getMyPublicProfile();
+    assert.equal(new URL(requestedUrl).pathname, '/api/users/me');
+    assert.equal(authorization, 'Bearer my-profile-token');
+    assert.equal(profile.username, 'me_user');
+  } finally {
+    fetchState.restore();
+    restoreToken();
+  }
+});
+
+test('follow services read status and toggle following through the real endpoints', async () => {
+  const fetchState = captureFetch();
+  const restoreToken = captureStoredToken();
+  listenApi.setStoredToken('follow-token');
+  const requests = [];
+  fetchState.replace(async (url, options) => {
+    requests.push({ url: new URL(String(url)), method: options.method ?? 'GET' });
+    if ((options.method ?? 'GET') === 'GET') {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ isFollowing: true }) };
+    }
+    return { ok: true, status: 204, text: async () => '' };
+  });
+
+  try {
+    assert.equal(await listenApi.getFollowStatus('someone'), true);
+    await listenApi.followListenUser('someone');
+    await listenApi.unfollowListenUser('someone');
+    assert.deepEqual(requests.map(({ url }) => url.pathname), [
+      '/api/users/someone/follow',
+      '/api/users/someone/follow',
+      '/api/users/someone/follow',
+    ]);
+    assert.deepEqual(requests.map(({ method }) => method), ['GET', 'POST', 'DELETE']);
+  } finally {
+    fetchState.restore();
+    restoreToken();
+  }
+});
+
+test('top tracks request asks the API for exactly five and likes paginate with totalCount', async () => {
+  const fetchState = captureFetch();
+  const allTopTracks = Array.from({ length: 7 }, (_, index) => ({
+    provider: 'youtube', externalId: `top-${index}`, title: `Top ${index}`, artist: 'Artist', album: '', durationSeconds: 180, artworkUrl: null,
+  }));
+  const allLikes = Array.from({ length: 5 }, (_, index) => ({
+    provider: 'youtube', externalId: `like-${index}`, title: `Like ${index}`, artist: 'Artist', album: '', durationSeconds: 180, artworkUrl: null,
+  }));
+  const requests = [];
+  fetchState.replace(async (url) => {
+    const parsed = new URL(String(url));
+    requests.push(parsed);
+    const offset = Number(parsed.searchParams.get('offset') ?? 0);
+    const limit = Number(parsed.searchParams.get('limit') ?? 50);
+    const dataset = parsed.pathname.endsWith('/top-tracks') ? allTopTracks : allLikes;
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        items: dataset.slice(offset, offset + limit),
+        offset,
+        limit,
+        totalCount: dataset.length,
+      }),
+    };
+  });
+
+  try {
+    const topTracks = await listenApi.getPublicProfileTopTracks('paginate-user');
+    assert.equal(topTracks.items.length, 5);
+    assert.ok(requests.some((url) => url.pathname.endsWith('/top-tracks') && url.searchParams.get('limit') === '5'));
+
+    const firstPage = await listenApi.getPublicProfileLikes('paginate-user', 0, 2);
+    const secondPage = await listenApi.getPublicProfileLikes('paginate-user', 2, 2);
+    assert.deepEqual(firstPage.items.map((track) => track.externalId), ['like-0', 'like-1']);
+    assert.deepEqual(secondPage.items.map((track) => track.externalId), ['like-2', 'like-3']);
+    assert.equal(secondPage.totalCount, 5);
+  } finally {
+    fetchState.restore();
+  }
+});
+
+const renderPublicPage = (overrides = {}) => renderToStaticMarkup(createElement(PublicListenUserPage, {
+  username: 'ana_listen',
+  profile: publicUser('ana_listen', 'Ana Souza'),
+  isLoading: false,
+  error: null,
+  currentTrackKey: null,
+  isPlaying: false,
+  likedIds: new Set(),
+  onBack() {},
+  onRetry() {},
+  onPlayTrack() {},
+  onQueueTrack() {},
+  onToggleLike() {},
+  ...overrides,
+}));
+
+test('follow button shows a loading state for other profiles and is absent otherwise', () => {
+  const otherProfile = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });
+  assert.match(otherProfile, /Carregando…/);
+  assert.doesNotMatch(otherProfile, />Seguir</);
+  assert.doesNotMatch(otherProfile, />Seguindo</);
+
+  const ownProfile = renderPublicPage({ isAuthenticated: true, isOwnProfile: true });
+  assert.doesNotMatch(ownProfile, /Carregando…/);
+  assert.doesNotMatch(ownProfile, />Seguir</);
+  assert.doesNotMatch(ownProfile, />Seguindo</);
+  assert.doesNotMatch(ownProfile, />Tentar novamente</);
+
+  const anonymous = renderPublicPage({ isAuthenticated: false, isOwnProfile: false });
+  assert.doesNotMatch(anonymous, /Carregando…/);
+  assert.doesNotMatch(anonymous, />Seguir</);
+});
+
+test('liked pages only append when the late response still matches the current profile, version and offset', () => {
+  const loaded = { username: 'ana_listen', version: 2, status: 'loaded', items: [{}, {}] };
+
+  assert.equal(listenApi.canAppendPublicProfileLikesPage(loaded, 'ana_listen', 2, 2), true);
+
+  // Delayed response from a previous profile must not append.
+  assert.equal(listenApi.canAppendPublicProfileLikesPage(loaded, 'other_user', 2, 2), false);
+
+  // Delayed response from before a first-page retry must not append.
+  assert.equal(listenApi.canAppendPublicProfileLikesPage(loaded, 'ana_listen', 1, 2), false);
+
+  // A page that arrives after the list already grew would duplicate entries.
+  assert.equal(listenApi.canAppendPublicProfileLikesPage({ ...loaded, items: [{}, {}, {}] }, 'ana_listen', 2, 2), false);
+
+  // An out-of-order page ahead of the loaded items must not append.
+  assert.equal(listenApi.canAppendPublicProfileLikesPage(loaded, 'ana_listen', 2, 4), false);
+
+  assert.equal(listenApi.canAppendPublicProfileLikesPage({ ...loaded, status: 'loading' }, 'ana_listen', 2, 2), false);
+  assert.equal(listenApi.canAppendPublicProfileLikesPage({ ...loaded, status: 'error' }, 'ana_listen', 2, 2), false);
+});
+
+test('follow status failure surfaces for retry and follow toggles surface API failures', async () => {
+  const fetchState = captureFetch();
+  const restoreToken = captureStoredToken();
+  listenApi.setStoredToken('follow-failure-token');
+  let statusCalls = 0;
+  fetchState.replace(async (_url, options) => {
+    const method = options.method ?? 'GET';
+    if (method === 'GET') {
+      statusCalls += 1;
+      if (statusCalls === 1) {
+        return { ok: false, status: 503, text: async () => JSON.stringify({ title: 'Unavailable' }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ isFollowing: true }) };
+    }
+    return { ok: false, status: 503, text: async () => JSON.stringify({ title: 'Unavailable' }) };
+  });
+
+  try {
+    await assert.rejects(listenApi.getFollowStatus('someone'), /Unavailable/);
+    assert.equal(await listenApi.getFollowStatus('someone'), true);
+    await assert.rejects(listenApi.followListenUser('someone'), /Unavailable/);
+    await assert.rejects(listenApi.unfollowListenUser('someone'), /Unavailable/);
+  } finally {
+    fetchState.restore();
+    restoreToken();
+  }
+});
+
+test('profile main page keeps the top tracks title without the old liked section heading', () => {
+  const html = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });
+  assert.match(html, /Músicas mais ouvidas/);
+  assert.doesNotMatch(html, /Músicas mais tocadas este mês/);
+  assert.doesNotMatch(html, /<h2[^>]*>Músicas curtidas<\/h2>/);
+  assert.match(html, /Playlists públicas/);
+  assert.match(html, /Seguidores/);
+});
+
+test('public playlists include the liked collection card with a heart cover', () => {
+  const withPlaylist = renderToStaticMarkup(createElement(PublicPlaylistsSection, {
+    state: {
+      status: 'loaded',
+      items: [{ id: 'pl-1', name: 'Public Mix', description: null, trackCount: 4, coverUrl: null, updatedAtUtc: '2026-11-01T00:00:00Z' }],
+    },
+    onRetry() {},
+    onOpenLikes() {},
+    likesCount: 42,
+  }));
+  assert.match(withPlaylist, /Músicas curtidas/);
+  assert.match(withPlaylist, /42 faixas/);
+  assert.match(withPlaylist, /lucide-heart/);
+  assert.match(withPlaylist, /Public Mix/);
+  assert.match(withPlaylist, /<button[^>]*>[\s\S]*Músicas curtidas/);
+
+  const withoutPlaylists = renderToStaticMarkup(createElement(PublicPlaylistsSection, {
+    state: { status: 'loaded', items: [] },
+    onRetry() {},
+    onOpenLikes() {},
+    likesCount: null,
+  }));
+  assert.match(withoutPlaylists, /Músicas curtidas/);
+  assert.match(withoutPlaylists, /Coleção/);
+});
+
+test('liked collection view renders its title and loading state', () => {
+  const html = renderToStaticMarkup(createElement(ProfileLikesView, {
+    username: 'ana_listen',
+    currentTrackKey: null,
+    isPlaying: false,
+    likedIds: new Set(),
+    onPlayTrack() {},
+    onQueueTrack() {},
+    onToggleLike() {},
+  }));
+  assert.match(html, /<h2[^>]*>Músicas curtidas<\/h2>/);
+  assert.match(html, /Carregando músicas curtidas/);
 });

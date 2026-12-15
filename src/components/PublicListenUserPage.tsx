@@ -1,14 +1,19 @@
 import { Fragment, useEffect, useRef, useState, type UIEvent } from 'react';
-import { ArrowLeft, Heart, ListPlus, MoreHorizontal, Pause, Play, Settings } from 'lucide-react';
+import { ArrowLeft, Heart, ListPlus, MoreHorizontal, Pause, Play, Settings, UserMinus } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import { IconButton } from './IconButton.tsx';
 import {
+  canAppendPublicProfileLikesPage,
+  followListenUser,
+  FollowedTrackLikersRequestGuard,
   formatTime,
+  getFollowStatus,
   getPublicProfileFollowers,
   getPublicProfileLikes,
   getPublicProfilePlaylists,
   getPublicProfileTopTracks,
   getTrackKey,
+  unfollowListenUser,
   type CatalogTrack,
   type PublicListenUser,
   type PublicProfilePlaylist,
@@ -28,6 +33,8 @@ interface PublicListenUserPageProps {
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onToggleLike: (track: CatalogTrack) => void;
+  isAuthenticated?: boolean;
+  isOwnProfile?: boolean;
 }
 
 export type PublicProfileSectionState<T> = {
@@ -38,7 +45,6 @@ export type PublicProfileSectionState<T> = {
 type SectionState<T> = PublicProfileSectionState<T> & { username: string; version: number };
 
 const loadTopTracks = (username: string) => getPublicProfileTopTracks(username).then((page) => page.items);
-const loadLikes = (username: string) => getPublicProfileLikes(username).then((page) => page.items);
 const loadPlaylists = (username: string) => getPublicProfilePlaylists(username).then((page) => page.items);
 const loadFollowers = (username: string) => getPublicProfileFollowers(username).then((page) => page.items);
 
@@ -155,6 +161,88 @@ export function PublicProfileSectionFrame<T>({
   );
 }
 
+function ProfileTrackRow({
+  track,
+  index,
+  isCurrent,
+  isPlaying,
+  isLiked,
+  list,
+  onPlayTrack,
+  onQueueTrack,
+  onToggleLike,
+}: {
+  track: CatalogTrack;
+  index: number;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  isLiked: boolean;
+  list: readonly CatalogTrack[];
+  onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
+  onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
+  onToggleLike: (track: CatalogTrack) => void;
+}) {
+  return (
+    <div
+      className={`group grid grid-cols-[28px_minmax(0,1fr)_auto_auto] items-center gap-4 rounded-lg px-3 py-2 transition-colors lg:grid-cols-[28px_minmax(220px,1.4fr)_minmax(160px,1fr)_64px_auto] ${
+        isCurrent ? 'bg-[#16161B]' : 'hover:bg-[#141418]'
+      }`}
+    >
+      <div className="flex items-center justify-center text-sm font-mono">
+        <span className={`group-hover:hidden ${isCurrent ? 'font-bold text-white' : 'text-zinc-400'}`}>
+          {index + 1}
+        </span>
+        {isCurrent && isPlaying ? (
+          <Pause className="hidden size-3.5 fill-white text-white group-hover:block" aria-hidden="true" />
+        ) : (
+          <Play className="hidden size-3.5 fill-white text-white group-hover:block" aria-hidden="true" />
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onPlayTrack(track, list)}
+        className="flex min-w-0 items-center gap-3 text-left"
+        aria-label={`Tocar ${track.title} por ${track.artist}`}
+      >
+        <AlbumArt artworkUrl={track.artworkUrl} alt={track.title} className="size-10 shrink-0 rounded border border-[#2A2A32]" />
+        <span className="min-w-0">
+          <span
+            className={`block truncate text-sm font-medium text-white ${
+              isCurrent ? 'underline decoration-zinc-500 underline-offset-4' : ''
+            }`}
+          >
+            {track.title}
+          </span>
+          <span className="block truncate text-xs text-zinc-400 group-hover:text-zinc-300">{track.artist}</span>
+        </span>
+      </button>
+
+      <span className="hidden truncate text-xs text-zinc-400 group-hover:text-zinc-300 lg:block">{track.album}</span>
+      <span className="hidden text-right text-xs font-mono text-zinc-400 group-hover:text-zinc-300 lg:block">
+        {formatTime(track.durationSeconds)}
+      </span>
+      <span className="text-right text-xs font-mono text-zinc-400 group-hover:text-zinc-300 lg:hidden">
+        {formatTime(track.durationSeconds)}
+      </span>
+
+      <div className="flex items-center gap-1">
+        <IconButton label="Adicionar à fila" size="md" onClick={() => onQueueTrack(track, false)}>
+          <ListPlus className="size-4" />
+        </IconButton>
+        <IconButton
+          label={isLiked ? 'Descurtir' : 'Curtir'}
+          size="md"
+          active={isLiked}
+          onClick={() => onToggleLike(track)}
+        >
+          <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
 function ProfileTrackSection({
   title,
   state,
@@ -166,7 +254,6 @@ function ProfileTrackSection({
   onPlayTrack,
   onQueueTrack,
   onToggleLike,
-  collapsible = false,
 }: {
   title: string;
   state: SectionState<PublicProfileTrack>;
@@ -178,120 +265,266 @@ function ProfileTrackSection({
   onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onToggleLike: (track: CatalogTrack) => void;
-  collapsible?: boolean;
 }) {
-  const [showAllTracks, setShowAllTracks] = useState(false);
   const tracks = state.items.map(toCatalogTrack);
-  const visibleTracks = collapsible && !showAllTracks ? tracks.slice(0, 4) : tracks;
 
   return (
-    <PublicProfileSectionFrame
-      title={title}
-      state={state}
-      emptyMessage={emptyMessage}
-      onRetry={onRetry}
-      action={
-        collapsible && tracks.length > 4 ? (
-          <button
-            type="button"
-            onClick={() => setShowAllTracks((prev) => !prev)}
-            className="shrink-0 text-xs font-semibold text-zinc-400 transition-colors hover:text-white"
-          >
-            {showAllTracks ? 'Mostrar menos' : 'Mostrar tudo'}
-          </button>
-        ) : undefined
-      }
-    >
+    <PublicProfileSectionFrame title={title} state={state} emptyMessage={emptyMessage} onRetry={onRetry}>
       {() => (
         <div className="flex flex-col">
-          {visibleTracks.map((track, index) => {
-            const key = getTrackKey(track);
-            const isCurrent = currentTrackKey === key;
-            const isLiked = likedIds.has(track.externalId);
-            return (
-              <div
-                key={key}
-                className={`group grid grid-cols-[28px_minmax(0,1fr)_auto_auto] items-center gap-4 rounded-lg px-3 py-2 transition-colors lg:grid-cols-[28px_minmax(220px,1.4fr)_minmax(160px,1fr)_64px_auto] ${
-                  isCurrent ? 'bg-[#16161B]' : 'hover:bg-[#141418]'
-                }`}
-              >
-                <div className="flex items-center justify-center text-sm font-mono">
-                  <span className={`group-hover:hidden ${isCurrent ? 'font-bold text-white' : 'text-zinc-400'}`}>
-                    {index + 1}
-                  </span>
-                  {isCurrent && isPlaying ? (
-                    <Pause className="hidden size-3.5 fill-white text-white group-hover:block" aria-hidden="true" />
-                  ) : (
-                    <Play className="hidden size-3.5 fill-white text-white group-hover:block" aria-hidden="true" />
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onPlayTrack(track, tracks)}
-                  className="flex min-w-0 items-center gap-3 text-left"
-                  aria-label={`Tocar ${track.title} por ${track.artist}`}
-                >
-                  <AlbumArt artworkUrl={track.artworkUrl} alt={track.title} className="size-10 shrink-0 rounded border border-[#2A2A32]" />
-                  <span className="min-w-0">
-                    <span
-                      className={`block truncate text-sm font-medium text-white ${
-                        isCurrent ? 'underline decoration-zinc-500 underline-offset-4' : ''
-                      }`}
-                    >
-                      {track.title}
-                    </span>
-                    <span className="block truncate text-xs text-zinc-400 group-hover:text-zinc-300">{track.artist}</span>
-                  </span>
-                </button>
-
-                <span className="hidden truncate text-xs text-zinc-400 group-hover:text-zinc-300 lg:block">{track.album}</span>
-                <span className="hidden text-right text-xs font-mono text-zinc-400 group-hover:text-zinc-300 lg:block">
-                  {formatTime(track.durationSeconds)}
-                </span>
-                <span className="text-right text-xs font-mono text-zinc-400 group-hover:text-zinc-300 lg:hidden">
-                  {formatTime(track.durationSeconds)}
-                </span>
-
-                <div className="flex items-center gap-1">
-                  <IconButton label="Adicionar à fila" size="md" onClick={() => onQueueTrack(track, false)}>
-                    <ListPlus className="size-4" />
-                  </IconButton>
-                  <IconButton
-                    label={isLiked ? 'Descurtir' : 'Curtir'}
-                    size="md"
-                    active={isLiked}
-                    onClick={() => onToggleLike(track)}
-                  >
-                    <Heart className={`size-4 ${isLiked ? 'fill-white text-white' : ''}`} />
-                  </IconButton>
-                </div>
-              </div>
-            );
-          })}
+          {tracks.map((track, index) => (
+            <ProfileTrackRow
+              key={getTrackKey(track)}
+              track={track}
+              index={index}
+              isCurrent={currentTrackKey === getTrackKey(track)}
+              isPlaying={isPlaying}
+              isLiked={likedIds.has(track.externalId)}
+              list={tracks}
+              onPlayTrack={onPlayTrack}
+              onQueueTrack={onQueueTrack}
+              onToggleLike={onToggleLike}
+            />
+          ))}
         </div>
       )}
     </PublicProfileSectionFrame>
   );
 }
 
-function PublicPlaylistsSection({
+const LIKES_PAGE_SIZE = 50;
+
+type LikesLoadMoreState = {
+  username: string;
+  version: number;
+  offset: number;
+  status: 'idle' | 'loading' | 'failed';
+};
+
+export function ProfileLikesView({
+  username,
+  currentTrackKey,
+  isPlaying,
+  likedIds,
+  onPlayTrack,
+  onQueueTrack,
+  onToggleLike,
+}: {
+  username: string;
+  currentTrackKey: string | null;
+  isPlaying: boolean;
+  likedIds: ReadonlySet<string>;
+  onPlayTrack: (track: CatalogTrack, list: readonly CatalogTrack[]) => void;
+  onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
+  onToggleLike: (track: CatalogTrack) => void;
+}) {
+  const [retryCount, setRetryCount] = useState(0);
+  const [pageState, setPageState] = useState<{
+    username: string;
+    version: number;
+    status: 'loading' | 'loaded' | 'error';
+    items: PublicProfileTrack[];
+    totalCount: number;
+  }>({ username: '', version: 0, status: 'loading', items: [], totalCount: 0 });
+  const [loadMoreState, setLoadMoreState] = useState<LikesLoadMoreState>({
+    username: '',
+    version: -1,
+    offset: 0,
+    status: 'idle',
+  });
+  const requestGuardRef = useRef<FollowedTrackLikersRequestGuard>(new FollowedTrackLikersRequestGuard());
+  const loadMoreInFlightRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const guard = requestGuardRef.current;
+    const requestVersion = guard.start();
+    void getPublicProfileLikes(username, 0, LIKES_PAGE_SIZE).then(
+      (page) => {
+        if (guard.isCurrent(requestVersion)) {
+          setPageState({ username, version: retryCount, status: 'loaded', items: page.items, totalCount: page.totalCount });
+        }
+      },
+      () => {
+        if (guard.isCurrent(requestVersion)) {
+          setPageState({ username, version: retryCount, status: 'error', items: [], totalCount: 0 });
+        }
+      },
+    );
+    return () => {
+      guard.cancel(requestVersion);
+    };
+  }, [username, retryCount]);
+
+  useEffect(
+    () => () => {
+      requestGuardRef.current.start();
+      loadMoreInFlightRef.current = null;
+    },
+    [],
+  );
+
+  const visibleState = pageState.username === username && pageState.version === retryCount
+    ? pageState
+    : { status: 'loading' as const, items: [] as PublicProfileTrack[], totalCount: 0 };
+  const visibleLoadMore: LikesLoadMoreState = loadMoreState.username === username && loadMoreState.version === retryCount
+    ? loadMoreState
+    : { username, version: retryCount, offset: visibleState.items.length, status: 'idle' };
+  const tracks = visibleState.items.map(toCatalogTrack);
+  const hasMore = visibleState.status === 'loaded' && visibleState.items.length < visibleState.totalCount;
+
+  const loadMore = () => {
+    if (
+      loadMoreInFlightRef.current !== null
+      || visibleLoadMore.status === 'loading'
+      || visibleState.items.length >= visibleState.totalCount
+    ) {
+      return;
+    }
+    const offset = visibleState.items.length;
+    const requestVersion = requestGuardRef.current.start();
+    loadMoreInFlightRef.current = offset;
+    setLoadMoreState({ username, version: retryCount, offset, status: 'loading' });
+    void getPublicProfileLikes(username, offset, LIKES_PAGE_SIZE).then(
+      (page) => {
+        if (loadMoreInFlightRef.current === offset) loadMoreInFlightRef.current = null;
+        if (!requestGuardRef.current.isCurrent(requestVersion)) return;
+        setPageState((prev) =>
+          canAppendPublicProfileLikesPage(prev, username, retryCount, offset)
+            ? { ...prev, items: [...prev.items, ...page.items], totalCount: page.totalCount }
+            : prev,
+        );
+        setLoadMoreState({ username, version: retryCount, offset, status: 'idle' });
+      },
+      () => {
+        if (loadMoreInFlightRef.current === offset) loadMoreInFlightRef.current = null;
+        if (!requestGuardRef.current.isCurrent(requestVersion)) return;
+        setLoadMoreState({ username, version: retryCount, offset, status: 'failed' });
+      },
+    );
+  };
+
+  return (
+    <section aria-label="Músicas curtidas">
+      <div className="mb-4 flex items-end justify-between gap-4">
+        <h2 className="text-xl font-bold tracking-tight text-white">Músicas curtidas</h2>
+        {visibleState.status === 'loaded' && visibleState.totalCount > 0 && (
+          <span className="shrink-0 text-xs text-zinc-400">
+            {visibleState.totalCount} {visibleState.totalCount === 1 ? 'faixa' : 'faixas'}
+          </span>
+        )}
+      </div>
+
+      {visibleState.status === 'loading' ? (
+        <div className="space-y-1" aria-label="Carregando músicas curtidas">
+          {[0, 1, 2].map((item) => (
+            <div key={item} className="h-14 animate-pulse rounded-lg border border-[#1E1E24] bg-[#121215]" />
+          ))}
+        </div>
+      ) : visibleState.status === 'error' ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#222226] bg-[#121215] p-4">
+          <p role="status" className="text-sm text-zinc-400">Não foi possível carregar esta seção.</p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((value) => value + 1)}
+            className="inline-flex min-h-11 items-center rounded-full border border-[#26262E] bg-[#141418] px-4 text-xs font-semibold text-zinc-200 transition-colors hover:bg-[#222228]"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      ) : visibleState.items.length === 0 ? (
+        <p className="rounded-xl border border-[#222226] bg-[#121215] p-4 text-sm text-zinc-400">
+          Este usuário ainda não tem músicas curtidas.
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-col">
+            {tracks.map((track, index) => (
+              <ProfileTrackRow
+                key={getTrackKey(track)}
+                track={track}
+                index={index}
+                isCurrent={currentTrackKey === getTrackKey(track)}
+                isPlaying={isPlaying}
+                isLiked={likedIds.has(track.externalId)}
+                list={tracks}
+                onPlayTrack={onPlayTrack}
+                onQueueTrack={onQueueTrack}
+                onToggleLike={onToggleLike}
+              />
+            ))}
+          </div>
+          {hasMore && (
+            <div className="mt-6 flex items-center justify-center gap-3">
+              {visibleLoadMore.status === 'failed' && <span className="text-xs text-zinc-400">Não foi possível carregar mais músicas.</span>}
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={visibleLoadMore.status === 'loading'}
+                className="inline-flex min-h-11 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-xs font-semibold text-zinc-200 transition-colors hover:bg-[#222228] disabled:opacity-60"
+              >
+                {visibleLoadMore.status === 'loading' ? 'Carregando…' : visibleLoadMore.status === 'failed' ? 'Tentar novamente' : 'Carregar mais músicas'}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function PublicPlaylistsSection({
   state,
   onRetry,
+  onOpenLikes,
+  likesCount,
 }: {
   state: SectionState<PublicProfilePlaylist>;
   onRetry: () => void;
+  onOpenLikes: () => void;
+  likesCount: number | null;
 }) {
-  return (
-    <PublicProfileSectionFrame
-      title="Playlists públicas"
-      state={state}
-      emptyMessage="Este usuário ainda não publicou playlists."
-      onRetry={onRetry}
+  const heartCard = (
+    <button
+      type="button"
+      onClick={onOpenLikes}
+      className="group min-w-0 rounded-xl border border-[#1E1E24] bg-[#121215] p-3.5 text-left transition-colors hover:bg-[#17171C]"
     >
-      {(playlists) => (
+      <span className="relative mb-3 flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border border-[#26262E] bg-gradient-to-br from-indigo-600 to-zinc-900 shadow-md">
+        <Heart className="size-12 fill-white text-white" aria-hidden="true" />
+      </span>
+      <span className="block truncate text-sm font-semibold text-white">Músicas curtidas</span>
+      <span className="mt-1 block truncate text-xs text-zinc-400">
+        {likesCount !== null ? `${likesCount} ${likesCount === 1 ? 'faixa' : 'faixas'}` : 'Coleção'}
+      </span>
+    </button>
+  );
+
+  return (
+    <section aria-label="Playlists públicas">
+      <div className="mb-4 flex items-end justify-between gap-4">
+        <h2 className="text-xl font-bold tracking-tight text-white">Playlists públicas</h2>
+      </div>
+      {state.status === 'loading' ? (
+        <div className="space-y-1" aria-label="Carregando playlists públicas">
+          {[0, 1, 2].map((item) => (
+            <div key={item} className="h-14 animate-pulse rounded-lg border border-[#1E1E24] bg-[#121215]" />
+          ))}
+        </div>
+      ) : state.status === 'error' ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#222226] bg-[#121215] p-4">
+          <p role="status" className="text-sm text-zinc-400">Não foi possível carregar esta seção.</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex min-h-11 items-center rounded-full border border-[#26262E] bg-[#141418] px-4 text-xs font-semibold text-zinc-200 transition-colors hover:bg-[#222228]"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-          {playlists.map((playlist) => (
+          {heartCard}
+          {state.items.map((playlist) => (
             <article
               key={playlist.id}
               className="group min-w-0 rounded-xl border border-[#1E1E24] bg-[#121215] p-3.5 transition-colors hover:bg-[#17171C]"
@@ -309,7 +542,7 @@ function PublicPlaylistsSection({
           ))}
         </div>
       )}
-    </PublicProfileSectionFrame>
+    </section>
   );
 }
 
@@ -369,20 +602,138 @@ export function PublicListenUserPage({
   onPlayTrack,
   onQueueTrack,
   onToggleLike,
+  isAuthenticated = false,
+  isOwnProfile = false,
 }: PublicListenUserPageProps) {
   const [topTracks, retryTopTracks] = useProfileSection(username, loadTopTracks);
-  const [likes, retryLikes] = useProfileSection(username, loadLikes);
   const [playlists, retryPlaylists] = useProfileSection(username, loadPlaylists);
   const [followers, retryFollowers] = useProfileSection(username, loadFollowers);
   const [isStickyHeaderVisible, setIsStickyHeaderVisible] = useState(false);
+  const [likesViewUsername, setLikesViewUsername] = useState<string | null>(null);
+  const [likesCountState, setLikesCountState] = useState<{ username: string; count: number } | null>(null);
+  const [followStatusState, setFollowStatusState] = useState<{
+    username: string;
+    status: 'loading' | 'loaded' | 'error';
+    initialIsFollowing: boolean;
+    isFollowing: boolean;
+  }>({ username: '', status: 'loading', initialIsFollowing: false, isFollowing: false });
+  const [followRetryCount, setFollowRetryCount] = useState(0);
+  const [followBusy, setFollowBusy] = useState(false);
+  const followRequestGuardRef = useRef<FollowedTrackLikersRequestGuard>(new FollowedTrackLikersRequestGuard());
+  const [menuOpen, setMenuOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const followersRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const displayName = profile?.displayName || username;
   const publicPlaylistsCount = playlists.status === 'loaded' ? playlists.items.length : null;
+  const canFollow = Boolean(isAuthenticated && !isOwnProfile);
+  const showingLikes = likesViewUsername === username;
+  const likesCount = likesCountState?.username === username ? likesCountState.count : null;
+  const visibleFollowState = followStatusState.username === username
+    ? followStatusState
+    : { username, status: 'loading' as const, initialIsFollowing: false, isFollowing: false };
+  const knownFollow = visibleFollowState.status === 'loaded' ? visibleFollowState : null;
+  const displayedFollowersCount = profile
+    ? profile.followersCount
+      - (knownFollow?.initialIsFollowing ? 1 : 0)
+      + (knownFollow?.isFollowing ? 1 : 0)
+    : 0;
 
   useEffect(() => {
     scrollContainerRef.current?.scrollTo({ top: 0 });
   }, [username]);
+
+  useEffect(() => {
+    let active = true;
+    void getPublicProfileLikes(username, 0, 1)
+      .then((page) => {
+        if (active) setLikesCountState({ username, count: page.totalCount });
+      })
+      .catch(() => {
+        // A contagem é opcional para o card de curtidas.
+      });
+    return () => {
+      active = false;
+    };
+  }, [username]);
+
+  useEffect(() => {
+    if (!canFollow) return;
+    const guard = followRequestGuardRef.current;
+    const requestVersion = guard.start();
+    void getFollowStatus(username).then(
+      (isFollowing) => {
+        if (guard.isCurrent(requestVersion)) {
+          setFollowStatusState({ username, status: 'loaded', initialIsFollowing: isFollowing, isFollowing });
+        }
+      },
+      () => {
+        if (guard.isCurrent(requestVersion)) {
+          setFollowStatusState({ username, status: 'error', initialIsFollowing: false, isFollowing: false });
+        }
+      },
+    );
+    return () => {
+      guard.cancel(requestVersion);
+    };
+  }, [username, canFollow, followRetryCount]);
+
+  useEffect(
+    () => () => {
+      followRequestGuardRef.current.start();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const handleToggleFollow = () => {
+    if (followBusy || !knownFollow) return;
+    const nextIsFollowing = !knownFollow.isFollowing;
+    setFollowBusy(true);
+    void (nextIsFollowing ? followListenUser(username) : unfollowListenUser(username))
+      .then(() => {
+        setFollowStatusState((prev) =>
+          prev.username === username && prev.status === 'loaded'
+            ? { ...prev, isFollowing: nextIsFollowing }
+            : prev,
+        );
+        setMenuOpen(false);
+      })
+      .catch(() => {
+        // Mantém o estado visual anterior quando a API falha.
+      })
+      .finally(() => setFollowBusy(false));
+  };
+
+  const retryFollowStatus = () => {
+    if (followBusy) return;
+    setFollowStatusState((prev) =>
+      prev.username === username ? { ...prev, status: 'loading' } : prev,
+    );
+    setFollowRetryCount((value) => value + 1);
+  };
+
+  const openLikes = () => {
+    setLikesViewUsername(username);
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+  };
 
   const handleScroll = (event: UIEvent<HTMLElement>) => {
     setIsStickyHeaderVisible(event.currentTarget.scrollTop > 190);
@@ -405,7 +756,7 @@ export function PublicListenUserPage({
             onClick={scrollToFollowers}
             className="transition-colors hover:underline"
           >
-            {profile.followersCount} seguidores
+            {displayedFollowersCount} seguidores
           </button>,
           <span key="following">{profile.followingCount} seguindo</span>,
         ]
@@ -487,6 +838,35 @@ export function PublicListenUserPage({
                   </Fragment>
                 ))}
               </div>
+              {canFollow && (
+                visibleFollowState.status === 'error' ? (
+                  <button
+                    type="button"
+                    onClick={retryFollowStatus}
+                    disabled={followBusy}
+                    className="mt-4 inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60"
+                  >
+                    Tentar novamente
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleToggleFollow}
+                    disabled={followBusy || visibleFollowState.status !== 'loaded'}
+                    className={
+                      knownFollow?.isFollowing
+                        ? 'mt-4 inline-flex min-h-10 items-center rounded-full border border-[#26262E] bg-[#141418] px-5 text-sm font-semibold text-zinc-100 transition-colors hover:bg-[#222228] disabled:opacity-60'
+                        : 'mt-4 inline-flex min-h-10 items-center rounded-full bg-white px-5 text-sm font-semibold text-black transition-colors hover:bg-zinc-200 disabled:opacity-60'
+                    }
+                  >
+                    {visibleFollowState.status === 'loading'
+                      ? 'Carregando…'
+                      : knownFollow?.isFollowing
+                        ? 'Seguindo'
+                        : 'Seguir'}
+                  </button>
+                )
+              )}
             </div>
           </div>
         </div>
@@ -496,9 +876,9 @@ export function PublicListenUserPage({
         <div className="relative flex items-center gap-3">
           <button
             type="button"
-            onClick={onBack}
-            title="Voltar à busca"
-            aria-label="Voltar à busca"
+            onClick={showingLikes ? () => setLikesViewUsername(null) : onBack}
+            title={showingLikes ? 'Voltar ao perfil' : 'Voltar à busca'}
+            aria-label={showingLikes ? 'Voltar ao perfil' : 'Voltar à busca'}
             className={ghostActionClassName}
           >
             <ArrowLeft className="size-5" />
@@ -506,38 +886,66 @@ export function PublicListenUserPage({
           <button type="button" title="Editar perfil" aria-label="Editar perfil" className={ghostActionClassName}>
             <Settings className="size-5" />
           </button>
-          <button type="button" title="Mais opções" aria-label="Mais opções" className={ghostActionClassName}>
-            <MoreHorizontal className="size-5" />
-          </button>
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              title="Mais opções"
+              aria-label="Mais opções"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((prev) => !prev)}
+              className={ghostActionClassName}
+            >
+              <MoreHorizontal className="size-5" />
+            </button>
+            {menuOpen && knownFollow?.isFollowing && (
+              <div className="absolute left-0 z-20 mt-2 w-52 rounded-xl border border-[#26262E] bg-[#141418] py-1.5 shadow-2xl">
+                <button
+                  type="button"
+                  onClick={handleToggleFollow}
+                  disabled={followBusy}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-sm text-zinc-200 transition-colors hover:bg-[#222228] disabled:opacity-60"
+                >
+                  <UserMinus className="size-4 text-zinc-400" aria-hidden="true" />
+                  Deixar de seguir
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        <ProfileTrackSection
-          title="Músicas mais tocadas este mês"
-          state={topTracks}
-          emptyMessage="Ainda não há músicas mais ouvidas para exibir."
-          onRetry={retryTopTracks}
-          currentTrackKey={currentTrackKey}
-          isPlaying={isPlaying}
-          likedIds={likedIds}
-          onPlayTrack={onPlayTrack}
-          onQueueTrack={onQueueTrack}
-          onToggleLike={onToggleLike}
-          collapsible
-        />
-        <ProfileTrackSection
-          title="Músicas curtidas"
-          state={likes}
-          emptyMessage="Este usuário ainda não tem músicas curtidas."
-          onRetry={retryLikes}
-          currentTrackKey={currentTrackKey}
-          isPlaying={isPlaying}
-          likedIds={likedIds}
-          onPlayTrack={onPlayTrack}
-          onQueueTrack={onQueueTrack}
-          onToggleLike={onToggleLike}
-        />
-        <PublicPlaylistsSection state={playlists} onRetry={retryPlaylists} />
-        <PublicFollowersSection state={followers} onRetry={retryFollowers} sectionRef={followersRef} />
+        {showingLikes ? (
+          <ProfileLikesView
+            username={username}
+            currentTrackKey={currentTrackKey}
+            isPlaying={isPlaying}
+            likedIds={likedIds}
+            onPlayTrack={onPlayTrack}
+            onQueueTrack={onQueueTrack}
+            onToggleLike={onToggleLike}
+          />
+        ) : (
+          <>
+            <ProfileTrackSection
+              title="Músicas mais ouvidas"
+              state={topTracks}
+              emptyMessage="Ainda não há músicas mais ouvidas para exibir."
+              onRetry={retryTopTracks}
+              currentTrackKey={currentTrackKey}
+              isPlaying={isPlaying}
+              likedIds={likedIds}
+              onPlayTrack={onPlayTrack}
+              onQueueTrack={onQueueTrack}
+              onToggleLike={onToggleLike}
+            />
+            <PublicPlaylistsSection
+              state={playlists}
+              onRetry={retryPlaylists}
+              onOpenLikes={openLikes}
+              likesCount={likesCount}
+            />
+            <PublicFollowersSection state={followers} onRetry={retryFollowers} sectionRef={followersRef} />
+          </>
+        )}
       </div>
     </main>
   );
