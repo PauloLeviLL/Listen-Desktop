@@ -21,7 +21,9 @@ import {
   formatTime,
   type CatalogTrack,
   type RepeatMode,
+  type FollowedTrackLikersResponse,
 } from '../services/listenApi.ts';
+import { formatFollowedTrackLikers } from '../services/listenApi.ts';
 import type { PlaybackLifecycleState } from '../services/playbackManager.ts';
 import type { PanelTab } from './NowPlayingPanel.tsx';
 import { IconButton } from './ui/icon-button.tsx';
@@ -33,6 +35,7 @@ function fillStyle(percent: number): CSSProperties {
 
 interface PlayerBarProps {
   track: CatalogTrack | null;
+  followedTrackLikers?: FollowedTrackLikersResponse | null;
   isPlaying: boolean;
   playbackState?: PlaybackLifecycleState;
   statusMessage?: string | null;
@@ -59,6 +62,7 @@ interface PlayerBarProps {
 
 export function PlayerBar({
   track,
+  followedTrackLikers = null,
   isPlaying,
   playbackState = 'idle',
   statusMessage = null,
@@ -106,6 +110,9 @@ export function PlayerBar({
         ? 'Repetir: todas'
         : 'Repetir: faixa atual';
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
+  const followedLikersLabel = followedTrackLikers
+    ? formatFollowedTrackLikers(followedTrackLikers)
+    : null;
 
   return (
     <footer className="shrink-0 bg-canvas px-2.5 pb-2.5">
@@ -128,6 +135,11 @@ export function PlayerBar({
             >
               {secondaryLabel}
             </div>
+            {followedLikersLabel && (
+              <div className="max-w-full truncate text-2xs text-zinc-500" title={followedLikersLabel}>
+                {followedLikersLabel}
+              </div>
+            )}
           </div>
           {track && !track.isLocal && (
             <IconButton

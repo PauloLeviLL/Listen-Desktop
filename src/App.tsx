@@ -28,10 +28,12 @@ import {
   createPlaylist,
   deletePlaylist,
   formatTime,
+  FollowedTrackLikersRequestGuard,
   getArtistProfile,
   getArtistAlbums,
   getAlbumTracklist,
   getCurrentUser,
+  getFollowedTrackLikers,
   getLikedTracks,
   getPlaybackHistory,
   getPlaybackSession,
@@ -59,6 +61,7 @@ import {
   type ArtistProfile,
   type AuthResponse,
   type AuthUser,
+  type FollowedTrackLikersResponse,
   type CatalogSearchOverview,
   type CatalogTrack,
   type LyricLine,
@@ -206,6 +209,11 @@ export function App() {
   const [trackRadioState, setTrackRadioState] = useState<TrackRadioUiState>({ status: 'idle', seedKey: null });
   const playbackFailureRecoveryRef = useRef(new PlaybackFailureRecovery(8));
   const [currentTrack, setCurrentTrack] = useState<CatalogTrack | null>(null);
+  const [followedLikersState, setFollowedLikersState] = useState<{
+    cacheKey: string;
+    data: FollowedTrackLikersResponse;
+  } | null>(null);
+  const followedLikersRequestGuardRef = useRef(new FollowedTrackLikersRequestGuard());
   const [playbackState, setPlaybackState] = useState<PlaybackLifecycleState>('idle');
   const [playbackModality, setPlaybackModality] =
     useState<PlaybackModality>('UNAVAILABLE');
@@ -328,6 +336,37 @@ export function App() {
   }, [currentUser]);
 
   const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+  const followedLikersCacheKey = currentUser && currentKey
+    ? `${currentUser.id}:${currentKey}`
+    : null;
+  const followedTrackLikers = followedLikersCacheKey && followedLikersState?.cacheKey === followedLikersCacheKey
+    ? followedLikersState.data
+    : null;
+  const currentTrackProvider = currentTrack?.provider;
+  const currentTrackExternalId = currentTrack?.externalId;
+  const currentTrackIsLocal = currentTrack?.isLocal;
+
+  useEffect(() => {
+    const requestGuard = followedLikersRequestGuardRef.current;
+    const requestVersion = requestGuard.start();
+    if (!currentTrackProvider || !currentTrackExternalId || currentTrackIsLocal || !currentUser?.id || !getStoredToken()) {
+      return () => requestGuard.cancel(requestVersion);
+    }
+
+    const requestCacheKey = `${currentUser.id}:${getTrackKey({ provider: currentTrackProvider, externalId: currentTrackExternalId })}`;
+    void getFollowedTrackLikers(currentUser.id, currentTrackProvider, currentTrackExternalId)
+      .then((data) => {
+        if (requestGuard.isCurrent(requestVersion)) {
+          setFollowedLikersState({ cacheKey: requestCacheKey, data });
+        }
+      })
+      .catch(() => {
+        // Social metadata is optional and cannot affect playback.
+      });
+
+    return () => requestGuard.cancel(requestVersion);
+  }, [currentKey, currentTrackProvider, currentTrackExternalId, currentTrackIsLocal, currentUser?.id]);
+
   const activeLyrics =
     !currentTrack || currentTrack.isLocal || lyricsState.trackKey !== currentKey
       ? []
@@ -1084,6 +1123,7 @@ export function App() {
               setStoredToken(null);
               if (!active) return;
               setCurrentUser(null);
+              setFollowedLikersState(null);
               setLikedTracks([]);
               setLikedIds(new Set());
               setPlaylists([]);
@@ -1660,6 +1700,7 @@ export function App() {
   const handleAuthenticated = useCallback(
     async (auth: AuthResponse) => {
       setCurrentUser(auth.user);
+      setFollowedLikersState(null);
       try {
         await syncUserLibrary(true);
       } catch {
@@ -1760,6 +1801,7 @@ export function App() {
   const handleLogout = useCallback(() => {
     setStoredToken(null);
     setCurrentUser(null);
+    setFollowedLikersState(null);
     setAccountSettingsOpen(false);
     setLikedTracks([]);
     setLikedIds(new Set());
@@ -2582,6 +2624,7 @@ export function App() {
           <NowPlayingPanel
             panel={panel}
             track={currentTrack}
+            followedTrackLikers={followedTrackLikers}
             currentTime={currentTime}
             lyrics={activeLyrics}
             isLiked={isCurrentLiked}
@@ -2624,6 +2667,7 @@ export function App() {
       <div className="relative z-20">
         <PlayerBar
           track={currentTrack}
+          followedTrackLikers={followedTrackLikers}
           isPlaying={isPlaying}
           playbackState={playbackState}
           statusMessage={error}

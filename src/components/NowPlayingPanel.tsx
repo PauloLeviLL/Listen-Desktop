@@ -16,7 +16,9 @@ import {
   type CatalogTrack,
   type LyricLine,
   type PlaylistSummary,
+  type FollowedTrackLikersResponse,
 } from '../services/listenApi.ts';
+import { formatFollowedTrackLikers } from '../services/listenApi.ts';
 import type { TrackRadioUiState } from '../services/trackRadio.ts';
 import { IconButton } from './ui/icon-button.tsx';
 
@@ -31,6 +33,7 @@ export type NowPlayingClickTarget =
 export interface NowPlayingPanelProps {
   panel: PanelTab;
   track: CatalogTrack | null;
+  followedTrackLikers?: FollowedTrackLikersResponse | null;
   currentTime: number;
   lyrics?: readonly LyricLine[];
   isLiked: boolean;
@@ -91,6 +94,7 @@ function findActiveLyricIndex(lines: readonly LyricLine[], currentTime: number):
 export function NowPlayingPanel({
   panel,
   track,
+  followedTrackLikers = null,
   currentTime,
   lyrics = [],
   isLiked,
@@ -110,6 +114,9 @@ export function NowPlayingPanel({
   onItemPress,
 }: NowPlayingPanelProps) {
   const currentKey = track ? getTrackKey(track) : null;
+  const followedLikersLabel = followedTrackLikers
+    ? formatFollowedTrackLikers(followedTrackLikers)
+    : null;
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const padColor = useMemo(
@@ -188,6 +195,11 @@ export function NowPlayingPanel({
                     >
                       {track.artist}
                     </button>
+                  {followedLikersLabel && (
+                    <p className="mt-1 truncate text-2xs text-zinc-500" title={followedLikersLabel}>
+                      {followedLikersLabel}
+                    </p>
+                  )}
                   </div>
 
                   {!track.isLocal && (

@@ -171,6 +171,45 @@ export interface AuthUser {
   hasPassword?: boolean;
 }
 
+export interface FollowedTrackLiker {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+export interface FollowedTrackLikersResponse {
+  users: FollowedTrackLiker[];
+  totalCount: number;
+}
+
+export function formatFollowedTrackLikers(data: FollowedTrackLikersResponse): string | null {
+  if (data.totalCount < 1 || data.users.length < 1) return null;
+  const names = data.users.slice(0, 3).map((user) => user.displayName || user.username);
+  if (data.totalCount === 1) return `Curtido por ${names[0]}`;
+  if (data.totalCount === 2) return `Curtido por ${names.slice(0, 2).join(' e ')}`;
+  if (data.totalCount === 3) return `Curtido por ${names.slice(0, 2).join(', ')} e ${names[2]}`;
+  const visibleNames = names.slice(0, 2);
+  const remaining = Math.max(0, data.totalCount - visibleNames.length);
+  return `Curtido por ${visibleNames.join(', ')} e mais ${remaining}`;
+}
+
+export class FollowedTrackLikersRequestGuard {
+  private version = 0;
+
+  start(): number {
+    this.version += 1;
+    return this.version;
+  }
+
+  isCurrent(version: number): boolean {
+    return this.version === version;
+  }
+
+  cancel(version: number): void {
+    if (this.isCurrent(version)) this.version += 1;
+  }
+}
+
 export interface AuthResponse {
   accessToken?: string;
   expiresAtUtc?: string;
@@ -981,6 +1020,26 @@ export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack
     },
     forceRefresh,
   );
+}
+
+export async function getFollowedTrackLikers(
+  userId: string,
+  provider: string,
+  externalId: string,
+): Promise<FollowedTrackLikersResponse> {
+  const cacheKey = `social:followed-likers:${userId}:${getTrackKey({ provider, externalId })}`;
+  // A informação social muda com frequência; renovar após 60s e limpar ao trocar o JWT.
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const res = await fetch(
+      `${API_BASE_URL}/api/social/tracks/${encodeURIComponent(provider)}/${encodeURIComponent(externalId)}/followed-likers`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<FollowedTrackLikersResponse>(res, 'Falha ao carregar curtidas de pessoas seguidas');
+    return {
+      users: Array.isArray(data?.users) ? data.users.slice(0, 3) : [],
+      totalCount: Number.isFinite(data?.totalCount) ? Math.max(0, data.totalCount) : 0,
+    };
+  });
 }
 
 export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {
