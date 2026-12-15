@@ -954,13 +954,13 @@ export function PublicListenUserPage({
       </main>
       <div
         aria-hidden={!isStickyHeaderVisible}
-        className={`absolute inset-x-0 top-15.5 z-30 border-b border-[#222226] bg-[#0B0B0D] transition-all duration-200 ${
+        className={`absolute inset-x-0 top-0 z-30 border-b border-[#222226] bg-[#0B0B0D] transition-all duration-200 ${
           isStickyHeaderVisible
             ? 'translate-y-0 opacity-100'
             : 'pointer-events-none h-0 -translate-y-2 overflow-hidden border-none opacity-0'
         }`}
       >
-        <div className="flex w-full items-center justify-between px-6 py-3.5">
+        <div className="flex w-full items-center justify-between px-6 pt-15.5 pb-3.5">
           <h2 className="min-w-0 truncate text-lg font-bold tracking-tight text-white">{displayName}</h2>
           {publicPlaylistsCount !== null && (
             <span className="ml-4 shrink-0 text-xs whitespace-nowrap text-zinc-400">

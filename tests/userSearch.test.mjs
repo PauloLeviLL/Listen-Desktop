@@ -714,15 +714,15 @@ test('own profile renders the account settings gear instead of follow controls',
   assert.doesNotMatch(anonymous, /Configurações da conta/);
 });
 
-test('compact header is an opaque absolute band spanning the full panel width outside the scroller', () => {
+test('compact header background starts at the panel top and its content remains below the app top bar', () => {
   const html = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });
   assert.match(html, /<div class="relative flex min-h-0 min-w-0 flex-1 flex-col"><main/);
   assert.match(html, /<main[^>]*class="[^"]*overflow-y-auto/);
   assert.doesNotMatch(html, /\bsticky\b/);
-  const bandIndex = html.indexOf('absolute inset-x-0 top-15.5');
+  const bandIndex = html.indexOf('absolute inset-x-0 top-0');
   assert.notEqual(bandIndex, -1);
   assert.ok(bandIndex > html.indexOf('</main>'), 'compact band should be a sibling of the scroller, not a child');
-  assert.match(html, /absolute inset-x-0 top-15\.5[^"]*bg-\[#0B0B0D\]/);
-  assert.match(html, /<div class="flex w-full items-center justify-between px-6 py-3\.5">/);
+  assert.match(html, /absolute inset-x-0 top-0[^"]*bg-\[#0B0B0D\]/);
+  assert.match(html, /<div class="flex w-full items-center justify-between px-6 pt-15\.5 pb-3\.5">/);
   assert.doesNotMatch(html, /bg-\[#0B0B0D\]\/80/);
 });
