@@ -20,6 +20,7 @@ import {
   prefetchArtistProfile,
   type CatalogSearchOverview,
   type CatalogTrack,
+  type PublicListenUser,
   type PlaylistSummary,
   type RecommendationShelf,
   type RecommendedAlbum,
@@ -41,6 +42,9 @@ export interface CatalogFeedProps {
   homeAlbumsStatus?: 'loading' | 'success' | 'empty' | 'error' | 'unavailable';
   onRetryHomeAlbums?: () => void;
   searchOverview: CatalogSearchOverview;
+  searchUsers?: readonly PublicListenUser[];
+  searchUsersLoading?: boolean;
+  searchUsersError?: string | null;
   searchTracksLoading?: boolean;
   searchAlbumsLoading?: boolean;
   searchArtistsLoading?: boolean;
@@ -64,6 +68,7 @@ export interface CatalogFeedProps {
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onQueueShelf: (tracks: readonly CatalogTrack[]) => void;
   onSelectArtist: (artistName: string) => void;
+  onOpenUser?: (username: string) => void;
   onToggleLike: (track: CatalogTrack) => void;
   onClearHistory: () => void;
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
@@ -128,6 +133,9 @@ export const CatalogFeed = memo(function CatalogFeed({
   homeAlbumsStatus = 'success',
   onRetryHomeAlbums,
   searchOverview,
+  searchUsers = [],
+  searchUsersLoading = false,
+  searchUsersError = null,
   searchTracksLoading = false,
   searchAlbumsLoading = false,
   searchArtistsLoading = false,
@@ -151,6 +159,7 @@ export const CatalogFeed = memo(function CatalogFeed({
   onQueueTrack,
   onQueueShelf,
   onSelectArtist,
+  onOpenUser,
   onToggleLike,
   onClearHistory,
   onAddTrackToPlaylist,
@@ -745,6 +754,44 @@ export const CatalogFeed = memo(function CatalogFeed({
           </p>
         ) : isSearching ? (
           <div className="space-y-8">
+            <section className="space-y-4" aria-label="Usuários da Listen">
+              <h2 className="text-xl font-bold tracking-tight text-white">Usuários da Listen</h2>
+              {searchUsersLoading && searchUsers.length === 0 ? (
+                <div className="space-y-2.5" aria-label="Carregando usuários">
+                  {[0, 1].map((item) => (
+                    <div key={item} className="h-16 animate-pulse rounded-xl border border-white/10 bg-surface" />
+                  ))}
+                </div>
+              ) : searchUsersError ? (
+                <p role="status" className="text-xs text-zinc-400">Não foi possível carregar usuários da Listen.</p>
+              ) : searchUsers.length === 0 ? (
+                <p className="text-xs text-zinc-400">Nenhum usuário da Listen encontrado.</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {searchUsers.map((user) => (
+                    <button
+                      key={user.username}
+                      type="button"
+                      onClick={() => onOpenUser?.(user.username)}
+                      className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-surface/70 p-3 text-left transition-colors hover:border-white/20 hover:bg-surface"
+                    >
+                      <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-white/10 bg-[#202024] text-xs font-semibold text-zinc-300">
+                        {user.avatarUrl ? (
+                          <img src={user.avatarUrl} alt="" className="size-full object-cover" />
+                        ) : (
+                          (user.displayName || user.username).trim().slice(0, 2).toUpperCase()
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-white">{user.displayName}</span>
+                        <span className="block truncate text-xs text-zinc-400">@{user.username}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
             {searchArtists.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>

@@ -16,6 +16,7 @@ import {
 } from './components/NowPlayingPanel.tsx';
 import { PlayerBar } from './components/PlayerBar.tsx';
 import { PlaylistStudioPage } from './components/PlaylistStudioPage.tsx';
+import { PublicListenUserPage } from './components/PublicListenUserPage.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { FlowButton } from './components/ui/flow-button';
 import { IconButton } from './components/ui/icon-button';
@@ -33,6 +34,7 @@ import {
   getArtistAlbums,
   getAlbumTracklist,
   getCurrentUser,
+  getPublicListenUser,
   getFollowedTrackLikers,
   getLikedTracks,
   getPlaybackHistory,
@@ -42,6 +44,7 @@ import {
   getRecommendations,
   getStoredToken,
   getTrackKey,
+  isCurrentSearchRequest,
   getTrackLyrics,
   getTrendingTracks,
   prefetchArtistProfile,
@@ -53,6 +56,7 @@ import {
   resolveTrackDownloadUrl,
   resolveTrackPlayback,
   savePlaybackSession,
+  searchListenUsers,
   searchCatalogOverview,
   setStoredToken,
   streamCatalogSearch,
@@ -67,6 +71,7 @@ import {
   type LyricLine,
   type PlaylistDetail,
   type PlaylistSummary,
+  type PublicListenUser,
   type RecommendationShelf,
   type RecommendedAlbum,
   type RepeatMode,
@@ -135,6 +140,8 @@ export function App() {
   const albumOpenStartAtRef = useRef<number | null>(null);
   const playlistOpenStartAtRef = useRef<number | null>(null);
   const artistRequestIdRef = useRef(0);
+  const publicUserRequestIdRef = useRef(0);
+  const publicUserRequestControllerRef = useRef<AbortController | null>(null);
   const albumTracklistRequestIdRef = useRef(0);
   const albumTracklistControllerRef = useRef<AbortController | null>(null);
   const artistRequestStartedAtRef = useRef(0);
@@ -191,6 +198,13 @@ export function App() {
   const [searchTracksLoading, setSearchTracksLoading] = useState(false);
   const [searchAlbumsLoading, setSearchAlbumsLoading] = useState(false);
   const [searchArtistsLoading, setSearchArtistsLoading] = useState(false);
+  const [searchUsers, setSearchUsers] = useState<PublicListenUser[]>([]);
+  const [searchUsersLoading, setSearchUsersLoading] = useState(false);
+  const [searchUsersError, setSearchUsersError] = useState<string | null>(null);
+  const [activePublicUsername, setActivePublicUsername] = useState<string | null>(null);
+  const [activePublicUser, setActivePublicUser] = useState<PublicListenUser | null>(null);
+  const [isPublicUserLoading, setIsPublicUserLoading] = useState(false);
+  const [publicUserError, setPublicUserError] = useState<string | null>(null);
   const [likedTracks, setLikedTracks] = useState<CatalogTrack[]>([]);
   const [historyTracks, setHistoryTracks] = useState<CatalogTrack[]>([]);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
@@ -1181,7 +1195,25 @@ export function App() {
       setSearchTracksLoading(true);
       setSearchAlbumsLoading(true);
       setSearchArtistsLoading(true);
+      setSearchUsers([]);
+      setSearchUsersLoading(true);
+      setSearchUsersError(null);
       setError(null);
+
+      void searchListenUsers(trimmed, controller.signal)
+        .then((users) => {
+          if (!isCurrentSearchRequest(requestId, searchRequestIdRef.current, controller.signal)) return;
+          setSearchUsers(users);
+        })
+        .catch(() => {
+          if (!isCurrentSearchRequest(requestId, searchRequestIdRef.current, controller.signal)) return;
+          setSearchUsersError('Não foi possível carregar usuários da Listen.');
+        })
+        .finally(() => {
+          if (isCurrentSearchRequest(requestId, searchRequestIdRef.current, controller.signal)) {
+            setSearchUsersLoading(false);
+          }
+        });
 
       let receivedAnyEvent = false;
 
@@ -1679,17 +1711,70 @@ export function App() {
     navigator.mediaSession.setActionHandler('nexttrack', () => handleNext(false));
   }, [currentTrack, isPlaying, handlePrev, handleNext]);
 
+  const handleOpenPublicUser = useCallback(async (username: string) => {
+    const cleanUsername = username.trim().replace(/^@/, '');
+    if (!cleanUsername) return;
+
+    artistRequestIdRef.current += 1;
+    publicUserRequestControllerRef.current?.abort();
+    const controller = new AbortController();
+    publicUserRequestControllerRef.current = controller;
+    const requestId = ++publicUserRequestIdRef.current;
+
+    setAccountSettingsOpen(false);
+    setActiveAlbum(null);
+    setActiveArtist(null);
+    setIsArtistLoading(false);
+    setActivePlaylist(null);
+    setCreatingPlaylistPage(false);
+    setActivePublicUsername(cleanUsername);
+    setActivePublicUser(null);
+    setIsPublicUserLoading(true);
+    setPublicUserError(null);
+
+    try {
+      const profile = await getPublicListenUser(cleanUsername, controller.signal);
+      if (controller.signal.aborted || requestId !== publicUserRequestIdRef.current) return;
+      setActivePublicUser(profile);
+    } catch {
+      if (controller.signal.aborted || requestId !== publicUserRequestIdRef.current) return;
+      setPublicUserError('Não foi possível carregar este perfil público.');
+    } finally {
+      if (!controller.signal.aborted && requestId === publicUserRequestIdRef.current) {
+        setIsPublicUserLoading(false);
+      }
+    }
+  }, []);
+
+  const handleClosePublicUser = useCallback(() => {
+    publicUserRequestControllerRef.current?.abort();
+    publicUserRequestIdRef.current += 1;
+    setActivePublicUsername(null);
+    setActivePublicUser(null);
+    setIsPublicUserLoading(false);
+    setPublicUserError(null);
+  }, []);
+
   const handleSearchChange = useCallback((value: string) => {
     searchRequestIdRef.current += 1;
     artistRequestIdRef.current += 1;
+    publicUserRequestControllerRef.current?.abort();
+    publicUserRequestIdRef.current += 1;
+    setActivePublicUsername(null);
+    setActivePublicUser(null);
+    setIsPublicUserLoading(false);
+    setPublicUserError(null);
     setSearchQuery(value);
+    setSearchOverview(EMPTY_OVERVIEW);
+    setSearchUsers([]);
+    setSearchUsersError(null);
+    setSearchUsersLoading(false);
     setActiveAlbum(null);
     setActiveArtist(null);
     setIsArtistLoading(false);
     setActivePlaylist(null);
     setCreatingPlaylistPage(false);
     if (value.trim().length < 2) {
-      setSearchOverview(EMPTY_OVERVIEW);
       setSearchTracksLoading(false);
       setSearchAlbumsLoading(false);
       setSearchArtistsLoading(false);
@@ -2200,26 +2285,11 @@ export function App() {
           searchInputRef={searchInputRef}
           currentUser={currentUser}
           onSearchChange={handleSearchChange}
-          onClearSearch={() => {
-            searchRequestIdRef.current += 1;
-            artistRequestIdRef.current += 1;
-            setSearchQuery('');
-            setSearchOverview(EMPTY_OVERVIEW);
-            setSearchTracksLoading(false);
-            setSearchAlbumsLoading(false);
-            setSearchArtistsLoading(false);
-            setIsArtistLoading(false);
-            setIsLoading(false);
-          }}
+          onClearSearch={() => handleSearchChange('')}
           onHomeClick={() => {
             setAccountSettingsOpen(false);
-            searchRequestIdRef.current += 1;
-            artistRequestIdRef.current += 1;
-            setSearchQuery('');
-            setSearchOverview(EMPTY_OVERVIEW);
-            setSearchTracksLoading(false);
-            setSearchAlbumsLoading(false);
-            setSearchArtistsLoading(false);
+            handleSearchChange('');
+            handleClosePublicUser();
             setActiveAlbum(null);
             setActiveArtist(null);
             setIsArtistLoading(false);
@@ -2230,6 +2300,7 @@ export function App() {
           }}
           onOpenLikes={() => {
             setAccountSettingsOpen(false);
+            handleClosePublicUser();
             artistRequestIdRef.current += 1;
             setIsArtistLoading(false);
             setActiveAlbum(null);
@@ -2240,6 +2311,7 @@ export function App() {
           }}
           onOpenHistory={() => {
             setAccountSettingsOpen(false);
+            handleClosePublicUser();
             artistRequestIdRef.current += 1;
             setIsArtistLoading(false);
             setActiveAlbum(null);
@@ -2250,6 +2322,7 @@ export function App() {
           }}
           onToggleLibrary={() => setLibraryOpen((prev) => !prev)}
           onOpenAccount={() => {
+            handleClosePublicUser();
             setActiveAlbum(null);
             setActiveArtist(null);
             setActivePlaylist(null);
@@ -2264,7 +2337,7 @@ export function App() {
       <div className="relative z-10 flex min-h-0 flex-1 gap-2.5 px-2.5 pb-2.5">
         <div
           className={`relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-canvas ${
-            activeArtist ? '-mt-15.5' : ''
+            activeArtist || activePublicUsername ? '-mt-15.5' : ''
           }`}
         >
           {accountSettingsOpen && currentUser ? (
@@ -2272,6 +2345,15 @@ export function App() {
               user={currentUser}
               onLogout={handleLogout}
               onPreferencesChange={handleAccountPreferencesChange}
+            />
+          ) : activePublicUsername ? (
+            <PublicListenUserPage
+              username={activePublicUsername}
+              profile={activePublicUser}
+              isLoading={isPublicUserLoading}
+              error={publicUserError}
+              onBack={handleClosePublicUser}
+              onRetry={() => void handleOpenPublicUser(activePublicUsername)}
             />
           ) : activeAlbum ? (
             <main className="catalog-panel-gradient relative z-10 min-w-0 flex-1 overflow-y-auto p-6 sm:p-7">
@@ -2541,6 +2623,9 @@ export function App() {
                   homeAlbumsStatus={homeAlbumsStatus}
                   onRetryHomeAlbums={handleRetryHomeAlbums}
                   searchOverview={searchOverview}
+                  searchUsers={searchUsers}
+                  searchUsersLoading={searchQuery.trim().length >= 2 && searchUsersLoading}
+                  searchUsersError={searchUsersError}
                   searchTracksLoading={searchQuery.trim().length >= 2 && searchTracksLoading}
                   searchAlbumsLoading={searchQuery.trim().length >= 2 && searchAlbumsLoading}
                   searchArtistsLoading={searchQuery.trim().length >= 2 && searchArtistsLoading}
@@ -2564,6 +2649,7 @@ export function App() {
                   onQueueTrack={handleQueueTrack}
                   onQueueShelf={handleQueueShelf}
                   onSelectArtist={(name) => void handleOpenArtist(name)}
+                  onOpenUser={(username) => void handleOpenPublicUser(username)}
                   onToggleLike={(track) => void handleToggleLike(track)}
                   onClearHistory={() => void handleClearHistory()}
                   onAddTrackToPlaylist={(playlistId, track) =>

@@ -171,6 +171,28 @@ export interface AuthUser {
   hasPassword?: boolean;
 }
 
+export interface PublicListenUser {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  followersCount: number;
+  followingCount: number;
+}
+
+export interface ListenUserSearchResponse {
+  users: PublicListenUser[];
+  offset: number;
+  limit: number;
+}
+
+export function isCurrentSearchRequest(
+  requestId: number,
+  currentRequestId: number,
+  signal?: AbortSignal,
+): boolean {
+  return !signal?.aborted && requestId === currentRequestId;
+}
+
 export interface FollowedTrackLiker {
   username: string;
   displayName: string;
@@ -1005,6 +1027,50 @@ export async function getCurrentUser(tokenOverride?: string | null): Promise<Aut
     'Sessão inválida',
   );
   return normalizeAuthUser(raw ?? {});
+}
+
+export async function searchListenUsers(
+  query: string,
+  signal?: AbortSignal,
+): Promise<PublicListenUser[]> {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length < 2) return [];
+
+  const cacheKey = `users:search:${normalized}`;
+  const cached = readCache<ListenUserSearchResponse>(cacheKey);
+  if (cached) return cached.users;
+
+  const params = new URLSearchParams({ q: query.trim(), offset: '0', limit: '20' });
+  const response = await fetch(`${API_BASE_URL}/api/users/search?${params.toString()}`, {
+    headers: authHeaders(),
+    signal,
+  });
+  const data = await readJsonSafe<ListenUserSearchResponse>(response, 'Falha ao buscar usuários da Listen');
+  const result = {
+    users: Array.isArray(data?.users) ? data.users : [],
+    offset: typeof data?.offset === 'number' ? data.offset : 0,
+    limit: typeof data?.limit === 'number' ? data.limit : 20,
+  };
+  if (!signal?.aborted) writeCache(cacheKey, result, 60 * 1000);
+  return result.users;
+}
+
+export async function getPublicListenUser(
+  username: string,
+  signal?: AbortSignal,
+): Promise<PublicListenUser> {
+  const normalized = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalized}`;
+  const cached = readCache<PublicListenUser>(cacheKey);
+  if (cached) return cached;
+
+  const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}`, {
+    headers: authHeaders(),
+    signal,
+  });
+  const data = await readJsonSafe<PublicListenUser>(response, 'Falha ao carregar perfil público');
+  if (!signal?.aborted) writeCache(cacheKey, data, 60 * 1000);
+  return data;
 }
 
 export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack[]> {
