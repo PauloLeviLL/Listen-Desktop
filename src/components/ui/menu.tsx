@@ -1,6 +1,7 @@
 import * as React from "react";
 import { motion, type Variants } from "framer-motion";
 import { ChevronRight } from "lucide-react";
+import { getAvatarImageFallbackUrl, getAvatarImageUrl } from "../../utils/avatarUrl.ts";
 
 export interface NavItem {
   icon: React.ReactNode;
@@ -59,6 +60,10 @@ export const UserProfileSidebar = React.forwardRef<
     .trim()
     .slice(0, 2)
     .toUpperCase();
+  const requestedAvatarUrl = getAvatarImageUrl(user.avatarUrl);
+  const fallbackAvatarUrl = getAvatarImageFallbackUrl(user.avatarUrl, requestedAvatarUrl);
+  const [failedImageUrl, setFailedImageUrl] = React.useState<string | null>(null);
+  const avatarUrl = failedImageUrl === requestedAvatarUrl ? fallbackAvatarUrl : requestedAvatarUrl;
 
   return (
     <motion.aside
@@ -78,11 +83,12 @@ export const UserProfileSidebar = React.forwardRef<
         variants={itemVariants}
         className="flex items-center gap-3 px-1.5 py-1"
       >
-        {user.avatarUrl ? (
+        {avatarUrl && failedImageUrl !== avatarUrl ? (
           <img
-            key={user.avatarUrl}
-            src={user.avatarUrl}
+            key={avatarUrl}
+            src={avatarUrl}
             alt={user.name}
+            onError={() => setFailedImageUrl(avatarUrl)}
             className="size-10 shrink-0 rounded-full border border-line object-cover"
           />
         ) : (

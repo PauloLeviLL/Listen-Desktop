@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 await register('./ts-loader.mjs', import.meta.url);
 const listenApi = await import('../src/services/listenApi.ts');
 const { CatalogFeed } = await import('../src/components/CatalogFeed.tsx');
+const { UserProfileSidebar } = await import('../src/components/ui/menu.tsx');
 const { PublicListenUserPage, PublicProfileSectionFrame, PublicPlaylistsSection, ProfileLikesView } = await import('../src/components/PublicListenUserPage.tsx');
 
 const TOKEN_STORAGE_KEY = 'listen.auth.token';
@@ -217,6 +218,7 @@ test('Listen users stay separate from same-name YouTube artists and music, inclu
   assert.match(html, /@ana_listen/);
   assert.match(html, /Canal do YouTube/);
   assert.match(html, /Ana Song/);
+  assert.match(html, /size-11[^>]*>AN<\/span>/);
 
   const failedUsersHtml = renderToStaticMarkup(createElement(CatalogFeed, {
     section: 'Tudo',
@@ -253,7 +255,7 @@ test('Listen users stay separate from same-name YouTube artists and music, inclu
 test('public user navigation displays and identifies the profile by username', () => {
   const html = renderToStaticMarkup(createElement(PublicListenUserPage, {
     username: 'ana_listen',
-    profile: publicUser('ana_listen', 'Ana Souza'),
+    profile: { ...publicUser('ana_listen', 'Ana Souza'), avatarUrl: 'https://lh3.googleusercontent.com/a/profile=s96-c' },
     isLoading: false,
     error: null,
     currentTrackKey: null,
@@ -268,6 +270,8 @@ test('public user navigation displays and identifies the profile by username', (
   assert.match(html, /Perfil público/);
   assert.match(html, /Ana Souza/);
   assert.match(html, /@ana_listen/);
+  assert.match(html, /src=\"https:\/\/lh3\.googleusercontent\.com\/a\/profile=s512-c\"/);
+  assert.match(html, /class=\"size-full object-cover\"/);
   assert.doesNotMatch(html, /youtube-artist-ana/);
 });
 
@@ -565,6 +569,21 @@ const renderPublicPage = (overrides = {}) => renderToStaticMarkup(createElement(
   onToggleLike() {},
   ...overrides,
 }));
+
+test('missing profile and account avatars render their existing initials fallback', () => {
+  const profile = renderPublicPage({
+    profile: { ...publicUser('ana_listen', 'Ana Souza'), avatarUrl: null },
+  });
+  assert.match(profile, /text-4xl font-bold text-zinc-400[^>]*>AS<\/span>/);
+  assert.doesNotMatch(profile, /src=\"https:\/\/lh3\.googleusercontent\.com/);
+
+  const accountSidebar = renderToStaticMarkup(createElement(UserProfileSidebar, {
+    user: { name: 'Ana Souza', email: 'ana@example.test', initials: 'AS' },
+    navItems: [],
+    logoutItem: { icon: null, label: 'Sair', onClick() {} },
+  }));
+  assert.match(accountSidebar, /size-10 shrink-0 items-center[^>]*>AS<\/span>/);
+});
 
 test('follow button shows a loading state for other profiles and is absent otherwise', () => {
   const otherProfile = renderPublicPage({ isAuthenticated: true, isOwnProfile: false });

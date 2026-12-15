@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import { buildAlbumsFromCandidates } from '../services/albumCatalog.ts';
+import { getAvatarImageFallbackUrl, getAvatarImageUrl } from '../utils/avatarUrl.ts';
 import {
   formatTime,
   getTrackKey,
@@ -84,6 +85,28 @@ const SECTION_TABS: SectionTab[] = [
 ];
 
 const HOME_ALBUMS_PER_PAGE = 4;
+
+function ListenUserSearchAvatar({ user }: { user: PublicListenUser }) {
+  const requestedUrl = getAvatarImageUrl(user.avatarUrl);
+  const fallbackUrl = getAvatarImageFallbackUrl(user.avatarUrl, requestedUrl);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const imageUrl = failedImageUrl === requestedUrl ? fallbackUrl : requestedUrl;
+
+  return (
+    <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-white/10 bg-[#202024] text-xs font-semibold text-zinc-300">
+      {imageUrl && failedImageUrl !== imageUrl ? (
+        <img
+          src={imageUrl}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedImageUrl(imageUrl)}
+        />
+      ) : (
+        (user.displayName || user.username).trim().slice(0, 2).toUpperCase()
+      )}
+    </span>
+  );
+}
 
 function AlbumGridSkeleton({ count = 4 }: { count?: number }) {
   return (
@@ -775,13 +798,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                       onClick={() => onOpenUser?.(user.username)}
                       className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-surface/70 p-3 text-left transition-colors hover:border-white/20 hover:bg-surface"
                     >
-                      <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-white/10 bg-[#202024] text-xs font-semibold text-zinc-300">
-                        {user.avatarUrl ? (
-                          <img src={user.avatarUrl} alt="" className="size-full object-cover" />
-                        ) : (
-                          (user.displayName || user.username).trim().slice(0, 2).toUpperCase()
-                        )}
-                      </span>
+                      <ListenUserSearchAvatar user={user} />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold text-white">{user.displayName}</span>
                         <span className="block truncate text-xs text-zinc-400">@{user.username}</span>

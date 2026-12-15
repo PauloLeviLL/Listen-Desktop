@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type UIEvent } from 'react';
 import { ArrowLeft, Heart, ListPlus, MoreHorizontal, Pause, Play, Settings, UserMinus } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
+import { getAvatarImageFallbackUrl, getAvatarImageUrl } from '../utils/avatarUrl.ts';
 import { IconButton } from './IconButton.tsx';
 import {
   canAppendPublicProfileLikesPage,
@@ -103,13 +104,21 @@ function PublicUserAvatar({
   displayName: string;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(!avatarUrl);
+  const requestedUrl = getAvatarImageUrl(avatarUrl);
+  const fallbackUrl = getAvatarImageFallbackUrl(avatarUrl, requestedUrl);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const imageUrl = failedImageUrl === requestedUrl ? fallbackUrl : requestedUrl;
   return (
     <span
       className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#2A2A32] bg-[#18181D] text-4xl font-bold text-zinc-400 shadow-2xl ${className}`}
     >
-      {avatarUrl && !failed ? (
-        <img src={avatarUrl} alt="" className="size-full object-cover" onError={() => setFailed(true)} />
+      {imageUrl && failedImageUrl !== imageUrl ? (
+        <img
+          src={imageUrl}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedImageUrl(imageUrl)}
+        />
       ) : (
         getInitials(displayName)
       )}
