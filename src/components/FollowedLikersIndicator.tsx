@@ -8,6 +8,7 @@ interface FollowedLikersIndicatorProps {
   size?: number;
   maxVisible?: number;
   className?: string;
+  textTone?: 'white' | 'muted';
 }
 
 export function FollowedLikersIndicator({
@@ -16,6 +17,7 @@ export function FollowedLikersIndicator({
   size = 28,
   maxVisible = 3,
   className = '',
+  textTone = 'muted',
 }: FollowedLikersIndicatorProps) {
   if (!data) return null;
   const accessibleLabel = formatFollowedTrackLikers(data);
@@ -31,7 +33,7 @@ export function FollowedLikersIndicator({
 
   return (
     <div
-      className={`flex min-w-0 items-center gap-1.5 text-2xs text-zinc-500 ${className}`.trim()}
+      className={`flex min-w-0 items-center gap-1.5 text-2xs ${textTone === 'white' ? 'text-white' : 'text-zinc-500'} ${className}`.trim()}
       title={accessibleLabel}
       aria-label={accessibleLabel}
     >
@@ -42,6 +44,7 @@ export function FollowedLikersIndicator({
         maxVisible={maxVisible}
         size={size}
         overlap={size <= 20 ? 6 : 8}
+        textTone={textTone}
         onAvatarClick={onOpenUser}
       />
     </div>

@@ -21,6 +21,7 @@ import { TopBar } from './components/TopBar.tsx';
 import { FlowButton } from './components/ui/flow-button';
 import { IconButton } from './components/ui/icon-button';
 import { WarpGradient } from './components/ui/warp-gradient.tsx';
+import { useAlbumArtworkTheme } from './hooks/useAlbumArtworkTheme.ts';
 import { AlbumArt } from './covers';
 import {
   addTrackToPlaylist,
@@ -378,6 +379,7 @@ export function App() {
   const myPublicUsername = currentUser && myPublicProfile ? myPublicProfile.username : null;
 
   const currentKey = currentTrack ? getTrackKey(currentTrack) : null;
+  const artworkTheme = useAlbumArtworkTheme(currentKey, currentTrack?.artworkUrl);
   const followedLikersCacheKey = currentUser && currentKey
     ? `${currentUser.id}:${currentKey}`
     : null;
@@ -2807,6 +2809,7 @@ export function App() {
           <NowPlayingPanel
             panel={panel}
             track={currentTrack}
+            artworkTheme={artworkTheme}
             followedTrackLikers={followedTrackLikers}
             currentTime={currentTime}
             lyrics={activeLyrics}
@@ -2851,6 +2854,7 @@ export function App() {
       <div className="relative z-20">
         <PlayerBar
           track={currentTrack}
+          artworkTheme={artworkTheme}
           followedTrackLikers={followedTrackLikers}
           isPlaying={isPlaying}
           playbackState={playbackState}

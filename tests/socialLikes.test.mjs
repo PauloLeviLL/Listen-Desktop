@@ -9,6 +9,7 @@ const listenApi = await import('../src/services/listenApi.ts');
 const { NowPlayingPanel } = await import('../src/components/NowPlayingPanel.tsx');
 const { PlayerBar } = await import('../src/components/PlayerBar.tsx');
 const { AvatarGroup } = await import('../src/components/ui/avatar-group.tsx');
+const albumTheme = await import('../src/utils/albumArtworkTheme.ts');
 
 const response = (users, totalCount = users.length) => ({ users, totalCount });
 const user = (username, displayName = username) => ({ username, displayName, avatarUrl: null });
@@ -104,6 +105,62 @@ test('NowPlayingPanel and PlayerBar render the same compact social indicator and
     followedTrackLikers: response([], 0),
   }));
   assert.doesNotMatch(emptyPlayerHtml, /Curtido por/);
+});
+
+test('NowPlayingPanel places the three-stop gradient on the outer playback screen only', () => {
+  const props = {
+    panel: 'nowPlaying', track, currentTime: 0, isLiked: false, queue: [], playlists: [],
+    onClose() {}, onToggleLike() {}, onAddTrackToPlaylist() {}, onPlayTrack() {},
+    onMoveQueueItem() {}, onRemoveQueueItem() {}, onSelectArtist() {}, onOpenUser() {},
+  };
+  const playbackHtml = renderToStaticMarkup(createElement(NowPlayingPanel, props));
+
+  assert.match(
+    playbackHtml,
+    /<aside[^>]*style="background-image:linear-gradient\(to bottom, #1f2933 0%, #12171d 50%, #000000 100%\)"/,
+  );
+  assert.equal((playbackHtml.match(/linear-gradient\(to bottom/g) ?? []).length, 1);
+  assert.match(playbackHtml, /style="background-color:#26323e;color:#ffffff" class="max-h-88/);
+  assert.doesNotMatch(playbackHtml, /background-color:#000000|bg-\[#0d0d10\]/);
+  assert.match(playbackHtml, /text-white/);
+
+  const queueHtml = renderToStaticMarkup(createElement(NowPlayingPanel, { ...props, panel: 'queue' }));
+  assert.doesNotMatch(queueHtml, /linear-gradient\(to bottom/);
+});
+
+test('PlayerBar shares the artwork theme, tints its surface and progress, and keeps fallback without a track', () => {
+  const baseProps = {
+    track, isPlaying: false, currentTime: 30, duration: 120, shuffle: false, repeat: 'off',
+    isLiked: false, panel: null, volume: 50, muted: false,
+    onToggleLike() {}, onToggleShuffle() {}, onPrev() {}, onTogglePlayPause() {},
+    onNext() {}, onCycleRepeat() {}, onSeek() {}, onTogglePanel() {},
+    onToggleSidebarPanel() {}, onToggleMute() {}, onChangeVolume() {}, onOpenUser() {},
+  };
+  const redTheme = albumTheme.createAlbumArtworkTheme('#5f2020');
+  const blueTheme = albumTheme.createAlbumArtworkTheme('#0040d0');
+  const redHtml = renderToStaticMarkup(createElement(PlayerBar, {
+    ...baseProps,
+    artworkTheme: redTheme,
+    followedTrackLikers: response([user('ana', 'Ana')]),
+  }));
+  const blueHtml = renderToStaticMarkup(createElement(PlayerBar, { ...baseProps, artworkTheme: blueTheme }));
+
+  assert.match(redHtml, /background-color:color-mix\(in srgb, #3b1a19 45%, #0d0d10\)/);
+  assert.match(redHtml, /--player-progress-color:color-mix\(in srgb, #5f2020 48%, white\)/);
+  assert.match(redHtml, /style="--fill:25%;--player-progress-color:/);
+  assert.match(redHtml, /text-sm font-semibold text-white">Track/);
+  assert.match(redHtml, /text-xs text-white">Artist/);
+  assert.match(redHtml, /text-right text-xs tabular-nums text-white">0:30/);
+  assert.match(redHtml, /text-2xs text-white/);
+  assert.notEqual(redTheme.middle, blueTheme.middle);
+  assert.notEqual(redHtml.match(/background-color:color-mix\([^;]+/)[0], blueHtml.match(/background-color:color-mix\([^;]+/)[0]);
+  assert.match(redHtml, /aria-label="Progresso da faixa"/);
+  assert.match(redHtml, /aria-label="Reproduzir"/);
+  assert.match(redHtml, /aria-label="Próxima"/);
+
+  const fallbackHtml = renderToStaticMarkup(createElement(PlayerBar, { ...baseProps, track: null }));
+  assert.match(fallbackHtml, /class="grid h-22[^\"]*bg-\[#0d0d10\]/);
+  assert.doesNotMatch(fallbackHtml, /--player-progress-color/);
 });
 
 test('AvatarGroup preserves order, limits visible users, and reports remaining followed likers', () => {

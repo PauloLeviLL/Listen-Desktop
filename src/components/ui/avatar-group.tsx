@@ -15,6 +15,7 @@ export interface AvatarGroupProps {
   maxVisible?: number;
   size?: number;
   overlap?: number;
+  textTone?: 'white' | 'muted';
   onAvatarClick: (username: string) => void;
 }
 
@@ -60,6 +61,7 @@ export function AvatarGroup({
   maxVisible = 3,
   size = 28,
   overlap = 8,
+  textTone = 'muted',
   onAvatarClick,
 }: AvatarGroupProps) {
   const uniqueAvatars = getUniqueAvatarGroupItems(avatars);
@@ -79,7 +81,7 @@ export function AvatarGroup({
               aria-label={`Abrir perfil público de @${avatar.username}`}
               title={label}
               onClick={() => onAvatarClick(avatar.username)}
-              className="group relative grid shrink-0 place-items-center rounded-full border-2 border-[#0d0d10] bg-[#202024] text-[9px] font-semibold text-zinc-200 transition-transform duration-150 hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white motion-reduce:transform-none motion-reduce:transition-none"
+              className={`group relative grid shrink-0 place-items-center rounded-full border-2 border-[#0d0d10] bg-[#202024] text-[9px] font-semibold ${textTone === 'white' ? 'text-white' : 'text-zinc-200'} transition-transform duration-150 hover:z-20 hover:-translate-y-0.5 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white motion-reduce:transform-none motion-reduce:transition-none`}
               style={{
                 width: size,
                 height: size,
@@ -100,7 +102,7 @@ export function AvatarGroup({
           <span
             role="img"
             aria-label={`${extraCount} pessoa${extraCount === 1 ? '' : 's'} a mais`}
-            className="relative grid shrink-0 place-items-center rounded-full border-2 border-[#0d0d10] bg-[#202024] text-[9px] font-semibold text-zinc-300"
+            className={`relative grid shrink-0 place-items-center rounded-full border-2 border-[#0d0d10] bg-[#202024] text-[9px] font-semibold ${textTone === 'white' ? 'text-white' : 'text-zinc-300'}`}
             style={{
               width: size,
               height: size,
