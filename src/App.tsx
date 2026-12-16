@@ -2842,6 +2842,7 @@ export function App() {
             onMoveQueueItem={handleMoveQueueItem}
             onRemoveQueueItem={handleRemoveQueueItem}
             onSelectArtist={(name) => void handleOpenArtist(name)}
+            onOpenUser={(username) => void handleOpenPublicUser(username)}
             onItemPress={handleNowPlayingItemPress}
           />
         )}
@@ -2876,6 +2877,7 @@ export function App() {
           onTogglePanel={handleTogglePanel}
           onToggleSidebarPanel={handleToggleSidebarPanel}
           onToggleMute={() => setMuted((prev) => !prev)}
+          onOpenUser={(username) => void handleOpenPublicUser(username)}
           onChangeVolume={(val) => {
             setMuted(false);
             setVolume(val);

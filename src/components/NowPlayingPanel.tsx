@@ -10,6 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
+import { FollowedLikersIndicator } from './FollowedLikersIndicator.tsx';
 import {
   formatTime,
   getTrackKey,
@@ -18,7 +19,6 @@ import {
   type PlaylistSummary,
   type FollowedTrackLikersResponse,
 } from '../services/listenApi.ts';
-import { formatFollowedTrackLikers } from '../services/listenApi.ts';
 import type { TrackRadioUiState } from '../services/trackRadio.ts';
 import { IconButton } from './ui/icon-button.tsx';
 
@@ -50,6 +50,7 @@ export interface NowPlayingPanelProps {
   onMoveQueueItem: (index: number, direction: -1 | 1) => void;
   onRemoveQueueItem: (index: number) => void;
   onSelectArtist: (artistName: string) => void;
+  onOpenUser: (username: string) => void;
   onItemPress?: (target: NowPlayingClickTarget) => void;
 }
 
@@ -111,12 +112,10 @@ export function NowPlayingPanel({
   onMoveQueueItem,
   onRemoveQueueItem,
   onSelectArtist,
+  onOpenUser,
   onItemPress,
 }: NowPlayingPanelProps) {
   const currentKey = track ? getTrackKey(track) : null;
-  const followedLikersLabel = followedTrackLikers
-    ? formatFollowedTrackLikers(followedTrackLikers)
-    : null;
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const padColor = useMemo(
@@ -195,11 +194,11 @@ export function NowPlayingPanel({
                     >
                       {track.artist}
                     </button>
-                  {followedLikersLabel && (
-                    <p className="mt-1 truncate text-2xs text-zinc-500" title={followedLikersLabel}>
-                      {followedLikersLabel}
-                    </p>
-                  )}
+                  <FollowedLikersIndicator
+                    data={followedTrackLikers}
+                    onOpenUser={onOpenUser}
+                    className="mt-1"
+                  />
                   </div>
 
                   {!track.isLocal && (

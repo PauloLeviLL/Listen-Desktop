@@ -23,10 +23,10 @@ import {
   type RepeatMode,
   type FollowedTrackLikersResponse,
 } from '../services/listenApi.ts';
-import { formatFollowedTrackLikers } from '../services/listenApi.ts';
 import type { PlaybackLifecycleState } from '../services/playbackManager.ts';
 import type { PanelTab } from './NowPlayingPanel.tsx';
 import { IconButton } from './ui/icon-button.tsx';
+import { FollowedLikersIndicator } from './FollowedLikersIndicator.tsx';
 
 function fillStyle(percent: number): CSSProperties {
   const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
@@ -58,6 +58,7 @@ interface PlayerBarProps {
   onToggleSidebarPanel: () => void;
   onToggleMute: () => void;
   onChangeVolume: (value: number) => void;
+  onOpenUser: (username: string) => void;
 }
 
 export function PlayerBar({
@@ -85,6 +86,7 @@ export function PlayerBar({
   onToggleSidebarPanel,
   onToggleMute,
   onChangeVolume,
+  onOpenUser,
 }: PlayerBarProps) {
   const maxDuration = duration > 0 ? duration : track?.durationSeconds ?? 0;
   const clampedTime = Math.min(currentTime, maxDuration || currentTime);
@@ -110,9 +112,6 @@ export function PlayerBar({
         ? 'Repetir: todas'
         : 'Repetir: faixa atual';
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
-  const followedLikersLabel = followedTrackLikers
-    ? formatFollowedTrackLikers(followedTrackLikers)
-    : null;
 
   return (
     <footer className="shrink-0 bg-canvas px-2.5 pb-2.5">
@@ -135,11 +134,13 @@ export function PlayerBar({
             >
               {secondaryLabel}
             </div>
-            {followedLikersLabel && (
-              <div className="max-w-full truncate text-2xs text-zinc-500" title={followedLikersLabel}>
-                {followedLikersLabel}
-              </div>
-            )}
+            <FollowedLikersIndicator
+              data={followedTrackLikers}
+              onOpenUser={onOpenUser}
+              size={20}
+              maxVisible={2}
+              className="mt-0.5 max-w-full"
+            />
           </div>
           {track && !track.isLocal && (
             <IconButton

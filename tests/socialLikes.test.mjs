@@ -8,6 +8,7 @@ await register('./ts-loader.mjs', import.meta.url);
 const listenApi = await import('../src/services/listenApi.ts');
 const { NowPlayingPanel } = await import('../src/components/NowPlayingPanel.tsx');
 const { PlayerBar } = await import('../src/components/PlayerBar.tsx');
+const { AvatarGroup } = await import('../src/components/ui/avatar-group.tsx');
 
 const response = (users, totalCount = users.length) => ({ users, totalCount });
 const user = (username, displayName = username) => ({ username, displayName, avatarUrl: null });
@@ -68,13 +69,15 @@ test('NowPlayingPanel and PlayerBar render the same compact social indicator and
   const basePanelProps = {
     panel: 'nowPlaying', track, currentTime: 0, isLiked: false, queue: [], playlists: [],
     onClose() {}, onToggleLike() {}, onAddTrackToPlaylist() {}, onPlayTrack() {},
-    onMoveQueueItem() {}, onRemoveQueueItem() {}, onSelectArtist() {},
+    onMoveQueueItem() {}, onRemoveQueueItem() {}, onSelectArtist() {}, onOpenUser() {},
   };
   const panelHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
     ...basePanelProps,
     followedTrackLikers: response([user('ana', 'Ana'), user('pedro', 'Pedro')]),
   }));
-  assert.match(panelHtml, /Curtido por Ana e Pedro/);
+  assert.match(panelHtml, /Curtido por/);
+  assert.match(panelHtml, /aria-label="Curtido por Ana e Pedro"/);
+  assert.match(panelHtml, /Abrir perfil público de @ana/);
   const emptyPanelHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
     ...basePanelProps, followedTrackLikers: response([], 0),
   }));
@@ -85,8 +88,71 @@ test('NowPlayingPanel and PlayerBar render the same compact social indicator and
     isLiked: false, panel: null, volume: 50, muted: false,
     onToggleLike() {}, onToggleShuffle() {}, onPrev() {}, onTogglePlayPause() {},
     onNext() {}, onCycleRepeat() {}, onSeek() {}, onTogglePanel() {},
-    onToggleSidebarPanel() {}, onToggleMute() {}, onChangeVolume() {},
+    onToggleSidebarPanel() {}, onToggleMute() {}, onChangeVolume() {}, onOpenUser() {},
     followedTrackLikers: response([user('ana', 'Ana')]),
   }));
-  assert.match(playerHtml, /Curtido por Ana/);
+  assert.match(playerHtml, /Curtido por/);
+  assert.match(playerHtml, /Abrir perfil público de @ana/);
+  assert.match(playerHtml, /aria-label="Curtido por Ana"/);
+
+  const emptyPlayerHtml = renderToStaticMarkup(createElement(PlayerBar, {
+    track, isPlaying: false, currentTime: 0, duration: 120, shuffle: false, repeat: 'off',
+    isLiked: false, panel: null, volume: 50, muted: false,
+    onToggleLike() {}, onToggleShuffle() {}, onPrev() {}, onTogglePlayPause() {},
+    onNext() {}, onCycleRepeat() {}, onSeek() {}, onTogglePanel() {},
+    onToggleSidebarPanel() {}, onToggleMute() {}, onChangeVolume() {}, onOpenUser() {},
+    followedTrackLikers: response([], 0),
+  }));
+  assert.doesNotMatch(emptyPlayerHtml, /Curtido por/);
+});
+
+test('AvatarGroup preserves order, limits visible users, and reports remaining followed likers', () => {
+  const users = ['ana', 'pedro', 'bia', 'leo', 'lu'].map((username) => ({
+    id: username,
+    username,
+    src: `https://images.example.test/${username}.jpg`,
+    alt: username,
+    label: username,
+  }));
+  const html = renderToStaticMarkup(createElement(AvatarGroup, {
+    avatars: users,
+    totalCount: 5,
+    maxVisible: 3,
+    onAvatarClick() {},
+  }));
+
+  assert.equal((html.match(/<button/g) ?? []).length, 3);
+  assert.match(html, /src="https:\/\/images\.example\.test\/ana\.jpg"/);
+  assert.ok(html.indexOf('Abrir perfil público de @ana') < html.indexOf('Abrir perfil público de @pedro'));
+  assert.ok(html.indexOf('Abrir perfil público de @pedro') < html.indexOf('Abrir perfil público de @bia'));
+  assert.match(html, />\+2<\/span>/);
+  assert.doesNotMatch(html, /Abrir perfil público de @leo/);
+});
+
+test('AvatarGroup removes duplicate usernames and renders initials when no photo exists', () => {
+  const html = renderToStaticMarkup(createElement(AvatarGroup, {
+    avatars: [
+      { id: 'ana', username: 'ana', src: null, alt: 'Ana Souza', label: 'Ana Souza' },
+      { id: 'ana-duplicate', username: 'ANA', src: null, alt: 'Ana duplicada', label: 'Ana duplicada' },
+    ],
+    onAvatarClick() {},
+  }));
+
+  assert.equal((html.match(/<button/g) ?? []).length, 1);
+  assert.match(html, />AS<\/span>/);
+});
+
+test('AvatarGroup uses the shared Google avatar URL normalizer', () => {
+  const html = renderToStaticMarkup(createElement(AvatarGroup, {
+    avatars: [{
+      id: 'ana',
+      username: 'ana',
+      src: 'https://lh3.googleusercontent.com/a/profile=s96-c',
+      alt: 'Ana',
+    }],
+    onAvatarClick() {},
+  }));
+
+  assert.match(html, /src="https:\/\/lh3\.googleusercontent\.com\/a\/profile=s512-c"/);
+  assert.match(html, /object-cover/);
 });
