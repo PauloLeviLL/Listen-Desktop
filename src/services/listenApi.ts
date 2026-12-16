@@ -171,6 +171,93 @@ export interface AuthUser {
   hasPassword?: boolean;
 }
 
+export interface PublicListenUser {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  followersCount: number;
+  followingCount: number;
+}
+
+export interface PublicProfilePage<T> {
+  items: T[];
+  offset: number;
+  limit: number;
+  totalCount: number;
+}
+
+export interface PublicProfileTrack {
+  provider: string;
+  externalId: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSeconds: number;
+  artworkUrl: string | null;
+}
+
+export interface PublicProfilePlaylist {
+  id: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  coverUrl: string | null;
+  updatedAtUtc: string;
+}
+
+export interface ListenUserSearchResponse {
+  users: PublicListenUser[];
+  offset: number;
+  limit: number;
+}
+
+export function isCurrentSearchRequest(
+  requestId: number,
+  currentRequestId: number,
+  signal?: AbortSignal,
+): boolean {
+  return !signal?.aborted && requestId === currentRequestId;
+}
+
+export interface FollowedTrackLiker {
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+}
+
+export interface FollowedTrackLikersResponse {
+  users: FollowedTrackLiker[];
+  totalCount: number;
+}
+
+export function formatFollowedTrackLikers(data: FollowedTrackLikersResponse): string | null {
+  if (data.totalCount < 1 || data.users.length < 1) return null;
+  const names = data.users.slice(0, 3).map((user) => user.displayName || user.username);
+  if (data.totalCount === 1) return `Curtido por ${names[0]}`;
+  if (data.totalCount === 2) return `Curtido por ${names.slice(0, 2).join(' e ')}`;
+  if (data.totalCount === 3) return `Curtido por ${names.slice(0, 2).join(', ')} e ${names[2]}`;
+  const visibleNames = names.slice(0, 2);
+  const remaining = Math.max(0, data.totalCount - visibleNames.length);
+  return `Curtido por ${visibleNames.join(', ')} e mais ${remaining}`;
+}
+
+export class FollowedTrackLikersRequestGuard {
+  private version = 0;
+
+  start(): number {
+    this.version += 1;
+    return this.version;
+  }
+
+  isCurrent(version: number): boolean {
+    return this.version === version;
+  }
+
+  cancel(version: number): void {
+    if (this.isCurrent(version)) this.version += 1;
+  }
+}
+
 export interface AuthResponse {
   accessToken?: string;
   expiresAtUtc?: string;
@@ -968,6 +1055,174 @@ export async function getCurrentUser(tokenOverride?: string | null): Promise<Aut
   return normalizeAuthUser(raw ?? {});
 }
 
+export async function searchListenUsers(
+  query: string,
+  signal?: AbortSignal,
+  excludeUsername?: string | null,
+): Promise<PublicListenUser[]> {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length < 2) return [];
+
+  const exclude = excludeUsername?.trim().toLowerCase() || null;
+  const withoutSelf = (users: PublicListenUser[]) =>
+    exclude ? users.filter((user) => user.username.trim().toLowerCase() !== exclude) : users;
+
+  const cacheKey = `users:search:${normalized}`;
+  const cached = readCache<ListenUserSearchResponse>(cacheKey);
+  if (cached) return withoutSelf(cached.users);
+
+  const params = new URLSearchParams({ q: query.trim(), offset: '0', limit: '20' });
+  const response = await fetch(`${API_BASE_URL}/api/users/search?${params.toString()}`, {
+    headers: authHeaders(),
+    signal,
+  });
+  const data = await readJsonSafe<ListenUserSearchResponse>(response, 'Falha ao buscar usuários da Listen');
+  const result = {
+    users: Array.isArray(data?.users) ? data.users : [],
+    offset: typeof data?.offset === 'number' ? data.offset : 0,
+    limit: typeof data?.limit === 'number' ? data.limit : 20,
+  };
+  if (!signal?.aborted) writeCache(cacheKey, result, 60 * 1000);
+  return withoutSelf(result.users);
+}
+
+export async function getPublicListenUser(
+  username: string,
+  signal?: AbortSignal,
+): Promise<PublicListenUser> {
+  const normalized = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalized}`;
+  const cached = readCache<PublicListenUser>(cacheKey);
+  if (cached) return cached;
+
+  const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}`, {
+    headers: authHeaders(),
+    signal,
+  });
+  const data = await readJsonSafe<PublicListenUser>(response, 'Falha ao carregar perfil público');
+  if (!signal?.aborted) writeCache(cacheKey, data, 60 * 1000);
+  return data;
+}
+
+async function getPublicProfilePage<T>(
+  username: string,
+  section: 'top-tracks' | 'likes' | 'playlists',
+  offset = 0,
+  limit = 50,
+): Promise<PublicProfilePage<T>> {
+  const normalizedUsername = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalizedUsername}:${section}:${offset}:${limit}`;
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    const response = await fetch(
+      `${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/${section}?${params.toString()}`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<PublicProfilePage<T>>(
+      response,
+      `Falha ao carregar ${section === 'top-tracks' ? 'músicas mais ouvidas' : section === 'likes' ? 'músicas curtidas' : 'playlists públicas'}`,
+    );
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      offset: typeof data?.offset === 'number' ? data.offset : 0,
+      limit: typeof data?.limit === 'number' ? data.limit : 50,
+      totalCount: typeof data?.totalCount === 'number' ? data.totalCount : 0,
+    };
+  });
+}
+
+export function getPublicProfileTopTracks(username: string): Promise<PublicProfilePage<PublicProfileTrack>> {
+  return getPublicProfilePage<PublicProfileTrack>(username, 'top-tracks', 0, 5);
+}
+
+export function getPublicProfileLikes(
+  username: string,
+  offset = 0,
+  limit = 50,
+): Promise<PublicProfilePage<PublicProfileTrack>> {
+  return getPublicProfilePage<PublicProfileTrack>(username, 'likes', offset, limit);
+}
+
+export function canAppendPublicProfileLikesPage(
+  state: { username: string; version: number; status: string; items: readonly unknown[] },
+  username: string,
+  version: number,
+  offset: number,
+): boolean {
+  return (
+    state.username === username
+    && state.version === version
+    && state.status === 'loaded'
+    && state.items.length === offset
+  );
+}
+
+export function getPublicProfilePlaylists(username: string): Promise<PublicProfilePage<PublicProfilePlaylist>> {
+  return getPublicProfilePage<PublicProfilePlaylist>(username, 'playlists');
+}
+
+export function getPublicProfileFollowers(username: string): Promise<PublicProfilePage<PublicListenUser>> {
+  const normalizedUsername = username.trim().toLowerCase();
+  const cacheKey = `users:profile:${normalizedUsername}:followers`;
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const params = new URLSearchParams({ offset: '0', limit: '50' });
+    const response = await fetch(
+      `${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/followers?${params.toString()}`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<PublicProfilePage<PublicListenUser> & { users?: PublicListenUser[] }>(
+      response,
+      'Falha ao carregar seguidores',
+    );
+    const items = Array.isArray(data?.users) ? data.users : Array.isArray(data?.items) ? data.items : [];
+    return {
+      items,
+      offset: typeof data?.offset === 'number' ? data.offset : 0,
+      limit: typeof data?.limit === 'number' ? data.limit : 50,
+      totalCount: typeof data?.totalCount === 'number' ? data.totalCount : items.length,
+    };
+  });
+}
+
+export function getMyPublicProfile(signal?: AbortSignal): Promise<PublicListenUser> {
+  return cachedSingleFlight('users:me', 0, async () => {
+    const response = await fetch(`${API_BASE_URL}/api/users/me`, {
+      headers: authHeaders(),
+      signal,
+    });
+    return readJsonSafe<PublicListenUser>(response, 'Falha ao carregar seu perfil público');
+  });
+}
+
+export async function getFollowStatus(username: string, signal?: AbortSignal): Promise<boolean> {
+  const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/follow`, {
+    headers: authHeaders(),
+    signal,
+  });
+  const data = await readJsonSafe<{ isFollowing?: boolean }>(response, 'Falha ao verificar o estado de seguir');
+  return data?.isFollowing === true;
+}
+
+export async function followListenUser(username: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/follow`, {
+    method: 'POST',
+    headers: authHeaders(),
+  });
+  await readJsonSafe(response, 'Falha ao seguir usuário');
+  invalidateCacheByPrefix(`users:profile:${username.trim().toLowerCase()}`);
+  invalidateCacheByPrefix('users:me');
+}
+
+export async function unfollowListenUser(username: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(username.trim())}/follow`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  await readJsonSafe(response, 'Falha ao deixar de seguir usuário');
+  invalidateCacheByPrefix(`users:profile:${username.trim().toLowerCase()}`);
+  invalidateCacheByPrefix('users:me');
+}
+
 export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack[]> {
   return cachedSingleFlight(
     'library:likes',
@@ -981,6 +1236,26 @@ export async function getLikedTracks(forceRefresh = false): Promise<CatalogTrack
     },
     forceRefresh,
   );
+}
+
+export async function getFollowedTrackLikers(
+  userId: string,
+  provider: string,
+  externalId: string,
+): Promise<FollowedTrackLikersResponse> {
+  const cacheKey = `social:followed-likers:${userId}:${getTrackKey({ provider, externalId })}`;
+  // A informação social muda com frequência; renovar após 60s e limpar ao trocar o JWT.
+  return cachedSingleFlight(cacheKey, 60 * 1000, async () => {
+    const res = await fetch(
+      `${API_BASE_URL}/api/social/tracks/${encodeURIComponent(provider)}/${encodeURIComponent(externalId)}/followed-likers`,
+      { headers: authHeaders() },
+    );
+    const data = await readJsonSafe<FollowedTrackLikersResponse>(res, 'Falha ao carregar curtidas de pessoas seguidas');
+    return {
+      users: Array.isArray(data?.users) ? data.users.slice(0, 3) : [],
+      totalCount: Number.isFinite(data?.totalCount) ? Math.max(0, data.totalCount) : 0,
+    };
+  });
 }
 
 export async function toggleLikeTrack(track: CatalogTrack): Promise<void> {

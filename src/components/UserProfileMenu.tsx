@@ -13,6 +13,7 @@ import {
   type NavItem,
   type UserProfile,
 } from "./ui/menu";
+import { getAvatarImageFallbackUrl, getAvatarImageUrl } from "../utils/avatarUrl.ts";
 
 export interface AuthenticatedUserSummary {
   name: string;
@@ -39,7 +40,7 @@ export function UserProfileMenu({
   onLogout,
 }: UserProfileMenuProps) {
   const [open, setOpen] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -88,11 +89,14 @@ export function UserProfileMenu({
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
+  const requestedAvatarUrl = getAvatarImageUrl(user.avatarUrl);
+  const fallbackAvatarUrl = getAvatarImageFallbackUrl(user.avatarUrl, requestedAvatarUrl);
+  const avatarUrl = failedAvatarUrl === requestedAvatarUrl ? fallbackAvatarUrl : requestedAvatarUrl;
 
   const profile: UserProfile = {
     name: resolvedName,
     email: user.email,
-    avatarUrl: !imgError && user.avatarUrl ? user.avatarUrl : undefined,
+    avatarUrl: user.avatarUrl ?? undefined,
     initials,
   };
 
@@ -132,12 +136,12 @@ export function UserProfileMenu({
         aria-haspopup="true"
         className="group flex items-center gap-2.5 rounded-full border border-line bg-surface/80 px-2.5 py-1.5 text-left text-xs text-white backdrop-blur-md transition-all hover:bg-gunmetal"
       >
-        {profile.avatarUrl ? (
+        {avatarUrl && failedAvatarUrl !== avatarUrl ? (
           <img
-            key={profile.avatarUrl}
-            src={profile.avatarUrl}
+            key={avatarUrl}
+            src={avatarUrl}
             alt={profile.name}
-            onError={() => setImgError(true)}
+            onError={() => setFailedAvatarUrl(avatarUrl)}
             className="size-7 rounded-full border border-line object-cover"
           />
         ) : (

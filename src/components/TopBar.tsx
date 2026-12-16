@@ -10,6 +10,7 @@ import {
   LogOut,
   Search,
   Settings,
+  User,
 } from 'lucide-react';
 import type { AuthUser } from '../services/listenApi.ts';
 import { ListenLogo } from './ListenLogo.tsx';
@@ -30,6 +31,7 @@ export interface TopBarProps {
   onToggleLibrary: () => void;
   onOpenAccount: () => void;
   onOpenAuth: () => void;
+  onOpenOwnProfile?: () => void;
   onLogout: () => void;
 }
 
@@ -45,6 +47,7 @@ export function TopBar({
   onToggleLibrary,
   onOpenAccount,
   onOpenAuth,
+  onOpenOwnProfile,
   onLogout,
 }: TopBarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -77,6 +80,14 @@ export function TopBar({
   const initials = displayName.trim().slice(0, 2).toUpperCase();
 
   const navItems: NavItem[] = [
+    {
+      label: 'Perfil',
+      icon: <User className="size-4" />,
+      onClick: () => {
+        setAccountMenuOpen(false);
+        onOpenOwnProfile?.();
+      },
+    },
     {
       label: 'Curtidas',
       icon: <Heart className="size-4" />,

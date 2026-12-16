@@ -21,10 +21,13 @@ import {
   formatTime,
   type CatalogTrack,
   type RepeatMode,
+  type FollowedTrackLikersResponse,
 } from '../services/listenApi.ts';
 import type { PlaybackLifecycleState } from '../services/playbackManager.ts';
 import type { PanelTab } from './NowPlayingPanel.tsx';
 import { IconButton } from './ui/icon-button.tsx';
+import { FollowedLikersIndicator } from './FollowedLikersIndicator.tsx';
+import type { AlbumArtworkTheme } from '../utils/albumArtworkTheme.ts';
 
 function fillStyle(percent: number): CSSProperties {
   const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
@@ -33,6 +36,8 @@ function fillStyle(percent: number): CSSProperties {
 
 interface PlayerBarProps {
   track: CatalogTrack | null;
+  artworkTheme?: AlbumArtworkTheme;
+  followedTrackLikers?: FollowedTrackLikersResponse | null;
   isPlaying: boolean;
   playbackState?: PlaybackLifecycleState;
   statusMessage?: string | null;
@@ -55,10 +60,13 @@ interface PlayerBarProps {
   onToggleSidebarPanel: () => void;
   onToggleMute: () => void;
   onChangeVolume: (value: number) => void;
+  onOpenUser: (username: string) => void;
 }
 
 export function PlayerBar({
   track,
+  artworkTheme,
+  followedTrackLikers = null,
   isPlaying,
   playbackState = 'idle',
   statusMessage = null,
@@ -81,6 +89,7 @@ export function PlayerBar({
   onToggleSidebarPanel,
   onToggleMute,
   onChangeVolume,
+  onOpenUser,
 }: PlayerBarProps) {
   const maxDuration = duration > 0 ? duration : track?.durationSeconds ?? 0;
   const clampedTime = Math.min(currentTime, maxDuration || currentTime);
@@ -107,9 +116,19 @@ export function PlayerBar({
         : 'Repetir: faixa atual';
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
+  const playerThemeStyle = track && artworkTheme
+    ? { backgroundColor: artworkTheme.lyricsAccent }
+    : undefined;
+  const progressThemeStyle = track && artworkTheme
+    ? { '--player-progress-color': `color-mix(in srgb, ${artworkTheme.base} 48%, white)` } as CSSProperties
+    : undefined;
+
   return (
     <footer className="shrink-0 bg-canvas px-2.5 pb-2.5">
-      <div className="grid h-22 grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)_minmax(0,1fr)] items-center gap-3.5 rounded-xl border border-white/10 bg-[#0d0d10] px-3.5 sm:gap-4.5 sm:px-5">
+      <div
+        style={playerThemeStyle}
+        className="grid h-22 grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)_minmax(0,1fr)] items-center gap-3.5 rounded-xl border border-white/10 bg-[#0d0d10] px-3.5 transition-[background-color] duration-700 ease-out sm:gap-4.5 sm:px-5 motion-reduce:transition-none"
+      >
         <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
           <AlbumArt
             artworkUrl={track?.artworkUrl}
@@ -123,11 +142,19 @@ export function PlayerBar({
             <div
               title={secondaryLabel}
               className={`truncate text-xs ${
-                isUnavailableOrError ? 'text-zinc-300' : 'text-zinc-400'
+                'text-white'
               }`}
             >
               {secondaryLabel}
             </div>
+            <FollowedLikersIndicator
+              data={followedTrackLikers}
+              onOpenUser={onOpenUser}
+              size={20}
+              maxVisible={2}
+              className="mt-0.5 max-w-full"
+              textTone="white"
+            />
           </div>
           {track && !track.isLocal && (
             <IconButton
@@ -197,12 +224,12 @@ export function PlayerBar({
           </div>
 
           <div className="flex w-full max-w-2xl items-center gap-2.5">
-            <span className="w-10 text-right text-xs tabular-nums text-zinc-400">
+            <span className="w-10 text-right text-xs tabular-nums text-white">
               {formatTime(clampedTime)}
             </span>
             <input
               type="range"
-              className="range min-w-0 flex-1"
+              className="range player-range min-w-0 flex-1"
               aria-label="Progresso da faixa"
               disabled={!track || maxDuration <= 0}
               min={0}
@@ -210,9 +237,9 @@ export function PlayerBar({
               step={1}
               value={clampedTime}
               onChange={(e) => onSeek(Number(e.currentTarget.value))}
-              style={fillStyle(progress)}
+              style={{ ...fillStyle(progress), ...(progressThemeStyle ?? {}) }}
             />
-            <span className="w-10 text-xs tabular-nums text-zinc-400">
+            <span className="w-10 text-xs tabular-nums text-white">
               {formatTime(maxDuration)}
             </span>
           </div>

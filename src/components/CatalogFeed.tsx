@@ -14,12 +14,19 @@ import {
 } from 'lucide-react';
 import { AlbumArt } from '../covers.tsx';
 import { buildAlbumsFromCandidates } from '../services/albumCatalog.ts';
+import { getAvatarImageFallbackUrl, getAvatarImageUrl } from '../utils/avatarUrl.ts';
+import {
+  getVisibleSearchCategories,
+  SEARCH_RESULT_TABS,
+  type SearchResultTab,
+} from '../utils/searchResultTabs.ts';
 import {
   formatTime,
   getTrackKey,
   prefetchArtistProfile,
   type CatalogSearchOverview,
   type CatalogTrack,
+  type PublicListenUser,
   type PlaylistSummary,
   type RecommendationShelf,
   type RecommendedAlbum,
@@ -31,7 +38,6 @@ import { IconButton } from './ui/icon-button.tsx';
 import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
 
 export type SectionTab = 'Tudo' | 'Recomendado' | 'Em Alta' | 'Curtidas' | 'Histórico';
-
 export interface CatalogFeedProps {
   section: SectionTab;
   searchQuery: string;
@@ -41,6 +47,9 @@ export interface CatalogFeedProps {
   homeAlbumsStatus?: 'loading' | 'success' | 'empty' | 'error' | 'unavailable';
   onRetryHomeAlbums?: () => void;
   searchOverview: CatalogSearchOverview;
+  searchUsers?: readonly PublicListenUser[];
+  searchUsersLoading?: boolean;
+  searchUsersError?: string | null;
   searchTracksLoading?: boolean;
   searchAlbumsLoading?: boolean;
   searchArtistsLoading?: boolean;
@@ -64,6 +73,7 @@ export interface CatalogFeedProps {
   onQueueTrack: (track: CatalogTrack, playNext?: boolean) => void;
   onQueueShelf: (tracks: readonly CatalogTrack[]) => void;
   onSelectArtist: (artistName: string) => void;
+  onOpenUser?: (username: string) => void;
   onToggleLike: (track: CatalogTrack) => void;
   onClearHistory: () => void;
   onAddTrackToPlaylist: (playlistId: string, track: CatalogTrack) => void;
@@ -79,6 +89,28 @@ const SECTION_TABS: SectionTab[] = [
 ];
 
 const HOME_ALBUMS_PER_PAGE = 4;
+
+function ListenUserSearchAvatar({ user }: { user: PublicListenUser }) {
+  const requestedUrl = getAvatarImageUrl(user.avatarUrl);
+  const fallbackUrl = getAvatarImageFallbackUrl(user.avatarUrl, requestedUrl);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const imageUrl = failedImageUrl === requestedUrl ? fallbackUrl : requestedUrl;
+
+  return (
+    <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-white/10 bg-[#202024] text-xs font-semibold text-zinc-300">
+      {imageUrl && failedImageUrl !== imageUrl ? (
+        <img
+          src={imageUrl}
+          alt=""
+          className="size-full object-cover"
+          onError={() => setFailedImageUrl(imageUrl)}
+        />
+      ) : (
+        (user.displayName || user.username).trim().slice(0, 2).toUpperCase()
+      )}
+    </span>
+  );
+}
 
 function AlbumGridSkeleton({ count = 4 }: { count?: number }) {
   return (
@@ -128,6 +160,9 @@ export const CatalogFeed = memo(function CatalogFeed({
   homeAlbumsStatus = 'success',
   onRetryHomeAlbums,
   searchOverview,
+  searchUsers = [],
+  searchUsersLoading = false,
+  searchUsersError = null,
   searchTracksLoading = false,
   searchAlbumsLoading = false,
   searchArtistsLoading = false,
@@ -151,6 +186,7 @@ export const CatalogFeed = memo(function CatalogFeed({
   onQueueTrack,
   onQueueShelf,
   onSelectArtist,
+  onOpenUser,
   onToggleLike,
   onClearHistory,
   onAddTrackToPlaylist,
@@ -160,10 +196,13 @@ export const CatalogFeed = memo(function CatalogFeed({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [recommendedPage, setRecommendedPage] = useState(0);
   const [discoveryPage, setDiscoveryPage] = useState(0);
+  const [searchResultTab, setSearchResultTab] = useState<SearchResultTab>('Tudo');
 
   const trimmedQuery = searchQuery.trim();
+  const isSearchMode = trimmedQuery.length > 0;
   const isSearching = trimmedQuery.length >= 2;
   const isShortQuery = trimmedQuery.length === 1;
+  const visibleSearchCategories = getVisibleSearchCategories(searchResultTab);
 
   const safeShelves = useMemo(
     () => (Array.isArray(recommendationShelves) ? recommendationShelves : []),
@@ -235,8 +274,7 @@ export const CatalogFeed = memo(function CatalogFeed({
 
   const showClearHistory =
     section === 'Histórico' &&
-    !isSearching &&
-    !isShortQuery &&
+    !isSearchMode &&
     historyTracks.length > 0;
 
   const renderAlbumCards = (albums: readonly RecommendedAlbum[]) => (
@@ -696,13 +734,18 @@ export const CatalogFeed = memo(function CatalogFeed({
       <div className="relative z-10 p-5 sm:p-7">
         <div className="mb-6 flex h-9 items-center justify-between gap-3">
           <div className="no-scrollbar flex h-9 min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-            {SECTION_TABS.map((tab) => {
-              const active = !isSearching && !isShortQuery && section === tab;
+            {(isSearchMode ? SEARCH_RESULT_TABS : SECTION_TABS).map((tab) => {
+              const active = isSearchMode
+                ? searchResultTab === tab
+                : section === tab;
               return (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => onSelectSection(tab)}
+                  onClick={() => {
+                    if (isSearchMode) setSearchResultTab(tab as SearchResultTab);
+                    else onSelectSection(tab as SectionTab);
+                  }}
                   className={`h-9 shrink-0 rounded-full px-4 text-xs transition-colors ${
                     active
                       ? 'bg-white font-semibold text-black'
@@ -745,7 +788,39 @@ export const CatalogFeed = memo(function CatalogFeed({
           </p>
         ) : isSearching ? (
           <div className="space-y-8">
-            {searchArtists.length > 0 ? (
+            {visibleSearchCategories.Contas && <section className="space-y-4" aria-label="Usuários da Listen">
+              <h2 className="text-xl font-bold tracking-tight text-white">Usuários da Listen</h2>
+              {searchUsersLoading && searchUsers.length === 0 ? (
+                <div className="space-y-2.5" aria-label="Carregando usuários">
+                  {[0, 1].map((item) => (
+                    <div key={item} className="h-16 animate-pulse rounded-xl border border-white/10 bg-surface" />
+                  ))}
+                </div>
+              ) : searchUsersError ? (
+                <p role="status" className="text-xs text-zinc-400">Não foi possível carregar usuários da Listen.</p>
+              ) : searchUsers.length === 0 ? (
+                <p className="text-xs text-zinc-400">Nenhum usuário da Listen encontrado.</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {searchUsers.map((user) => (
+                    <button
+                      key={user.username}
+                      type="button"
+                      onClick={() => onOpenUser?.(user.username)}
+                      className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-surface/70 p-3 text-left transition-colors hover:border-white/20 hover:bg-surface"
+                    >
+                      <ListenUserSearchAvatar user={user} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-white">{user.displayName}</span>
+                        <span className="block truncate text-xs text-zinc-400">@{user.username}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>}
+
+            {visibleSearchCategories.Artistas && (searchArtists.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
                 <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
@@ -786,18 +861,28 @@ export const CatalogFeed = memo(function CatalogFeed({
                   ))}
                 </div>
               </section>
-            ) : null}
+            ) : searchResultTab === 'Artistas' ? (
+              <section className="space-y-4">
+                <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
+                <p className="text-xs text-zinc-400">Nenhum artista encontrado.</p>
+              </section>
+            ) : null)}
 
-            {searchAlbums.length > 0 ? (
+            {visibleSearchCategories['Álbuns'] && (searchAlbums.length > 0 ? (
               renderAlbumGrid('Álbuns', searchAlbums)
             ) : searchAlbumsLoading ? (
               <section className="space-y-4">
                 <h2 className="text-2xl font-bold tracking-tight text-white">Álbuns</h2>
                 <AlbumGridSkeleton count={4} />
               </section>
-            ) : null}
+            ) : searchResultTab === 'Álbuns' ? (
+              <section className="space-y-4">
+                <h2 className="text-2xl font-bold tracking-tight text-white">Álbuns</h2>
+                <p className="text-xs text-zinc-400">Nenhum álbum encontrado.</p>
+              </section>
+            ) : null)}
 
-            <section className="space-y-2.5">
+            {visibleSearchCategories['Músicas'] && <section className="space-y-2.5">
               <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Músicas</h2>
               {searchTracks.length === 0 && searchTracksLoading ? (
                 <TrackListSkeleton count={6} />
@@ -810,7 +895,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                   renderTrackRow(track, idx, searchTracks, false),
                 )
               )}
-            </section>
+            </section>}
           </div>
         ) : section === 'Recomendado' ? (
           <div className="space-y-10">
