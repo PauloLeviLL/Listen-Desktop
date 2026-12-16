@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 await register('./ts-loader.mjs', import.meta.url);
 const listenApi = await import('../src/services/listenApi.ts');
 const { CatalogFeed } = await import('../src/components/CatalogFeed.tsx');
+const { SEARCH_RESULT_TABS, getVisibleSearchCategories } = await import('../src/utils/searchResultTabs.ts');
 const { UserProfileSidebar } = await import('../src/components/ui/menu.tsx');
 const { PublicListenUserPage, PublicProfileSectionFrame, PublicPlaylistsSection, ProfileLikesView } = await import('../src/components/PublicListenUserPage.tsx');
 
@@ -220,6 +221,11 @@ test('Listen users stay separate from same-name YouTube artists and music, inclu
   assert.match(html, /Ana Song/);
   assert.match(html, /size-11[^>]*>AN<\/span>/);
 
+  const filterLabels = [...html.matchAll(/<button[^>]*class="[^"]*h-9 shrink-0 rounded-full[^"]*"[^>]*>(.*?)<\/button>/g)]
+    .map(([, label]) => label);
+  assert.deepEqual(filterLabels, ['Tudo', 'Contas', 'Artistas', 'Músicas', 'Álbuns']);
+  assert.deepEqual(SEARCH_RESULT_TABS, ['Tudo', 'Contas', 'Artistas', 'Músicas', 'Álbuns']);
+
   const failedUsersHtml = renderToStaticMarkup(createElement(CatalogFeed, {
     section: 'Tudo',
     searchQuery: 'Ana',
@@ -250,6 +256,21 @@ test('Listen users stay separate from same-name YouTube artists and music, inclu
   }));
   assert.match(failedUsersHtml, /Não foi possível carregar usuários da Listen/);
   assert.match(failedUsersHtml, /Ana Song/);
+});
+
+test('global search filters expose all categories under Tudo and isolate each selected category', () => {
+  assert.deepEqual(getVisibleSearchCategories('Tudo'), {
+    Contas: true,
+    Artistas: true,
+    Músicas: true,
+    Álbuns: true,
+  });
+
+  for (const category of ['Contas', 'Artistas', 'Músicas', 'Álbuns']) {
+    const visibility = getVisibleSearchCategories(category);
+    assert.equal(Object.values(visibility).filter(Boolean).length, 1);
+    assert.equal(visibility[category], true);
+  }
 });
 
 test('public user navigation displays and identifies the profile by username', () => {

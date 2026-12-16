@@ -16,6 +16,11 @@ import { AlbumArt } from '../covers.tsx';
 import { buildAlbumsFromCandidates } from '../services/albumCatalog.ts';
 import { getAvatarImageFallbackUrl, getAvatarImageUrl } from '../utils/avatarUrl.ts';
 import {
+  getVisibleSearchCategories,
+  SEARCH_RESULT_TABS,
+  type SearchResultTab,
+} from '../utils/searchResultTabs.ts';
+import {
   formatTime,
   getTrackKey,
   prefetchArtistProfile,
@@ -33,7 +38,6 @@ import { IconButton } from './ui/icon-button.tsx';
 import { MorphingPageDots } from './ui/MorphingPageDots.tsx';
 
 export type SectionTab = 'Tudo' | 'Recomendado' | 'Em Alta' | 'Curtidas' | 'Histórico';
-
 export interface CatalogFeedProps {
   section: SectionTab;
   searchQuery: string;
@@ -192,10 +196,13 @@ export const CatalogFeed = memo(function CatalogFeed({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [recommendedPage, setRecommendedPage] = useState(0);
   const [discoveryPage, setDiscoveryPage] = useState(0);
+  const [searchResultTab, setSearchResultTab] = useState<SearchResultTab>('Tudo');
 
   const trimmedQuery = searchQuery.trim();
+  const isSearchMode = trimmedQuery.length > 0;
   const isSearching = trimmedQuery.length >= 2;
   const isShortQuery = trimmedQuery.length === 1;
+  const visibleSearchCategories = getVisibleSearchCategories(searchResultTab);
 
   const safeShelves = useMemo(
     () => (Array.isArray(recommendationShelves) ? recommendationShelves : []),
@@ -267,8 +274,7 @@ export const CatalogFeed = memo(function CatalogFeed({
 
   const showClearHistory =
     section === 'Histórico' &&
-    !isSearching &&
-    !isShortQuery &&
+    !isSearchMode &&
     historyTracks.length > 0;
 
   const renderAlbumCards = (albums: readonly RecommendedAlbum[]) => (
@@ -728,13 +734,18 @@ export const CatalogFeed = memo(function CatalogFeed({
       <div className="relative z-10 p-5 sm:p-7">
         <div className="mb-6 flex h-9 items-center justify-between gap-3">
           <div className="no-scrollbar flex h-9 min-w-0 flex-1 items-center gap-2 overflow-x-auto">
-            {SECTION_TABS.map((tab) => {
-              const active = !isSearching && !isShortQuery && section === tab;
+            {(isSearchMode ? SEARCH_RESULT_TABS : SECTION_TABS).map((tab) => {
+              const active = isSearchMode
+                ? searchResultTab === tab
+                : section === tab;
               return (
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => onSelectSection(tab)}
+                  onClick={() => {
+                    if (isSearchMode) setSearchResultTab(tab as SearchResultTab);
+                    else onSelectSection(tab as SectionTab);
+                  }}
                   className={`h-9 shrink-0 rounded-full px-4 text-xs transition-colors ${
                     active
                       ? 'bg-white font-semibold text-black'
@@ -777,7 +788,7 @@ export const CatalogFeed = memo(function CatalogFeed({
           </p>
         ) : isSearching ? (
           <div className="space-y-8">
-            <section className="space-y-4" aria-label="Usuários da Listen">
+            {visibleSearchCategories.Contas && <section className="space-y-4" aria-label="Usuários da Listen">
               <h2 className="text-xl font-bold tracking-tight text-white">Usuários da Listen</h2>
               {searchUsersLoading && searchUsers.length === 0 ? (
                 <div className="space-y-2.5" aria-label="Carregando usuários">
@@ -807,9 +818,9 @@ export const CatalogFeed = memo(function CatalogFeed({
                   ))}
                 </div>
               )}
-            </section>
+            </section>}
 
-            {searchArtists.length > 0 ? (
+            {visibleSearchCategories.Artistas && (searchArtists.length > 0 ? (
               <section className="space-y-4">
                 <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
                 <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4">
@@ -850,18 +861,28 @@ export const CatalogFeed = memo(function CatalogFeed({
                   ))}
                 </div>
               </section>
-            ) : null}
+            ) : searchResultTab === 'Artistas' ? (
+              <section className="space-y-4">
+                <h2 className="text-xl font-bold tracking-tight text-white">Artistas</h2>
+                <p className="text-xs text-zinc-400">Nenhum artista encontrado.</p>
+              </section>
+            ) : null)}
 
-            {searchAlbums.length > 0 ? (
+            {visibleSearchCategories['Álbuns'] && (searchAlbums.length > 0 ? (
               renderAlbumGrid('Álbuns', searchAlbums)
             ) : searchAlbumsLoading ? (
               <section className="space-y-4">
                 <h2 className="text-2xl font-bold tracking-tight text-white">Álbuns</h2>
                 <AlbumGridSkeleton count={4} />
               </section>
-            ) : null}
+            ) : searchResultTab === 'Álbuns' ? (
+              <section className="space-y-4">
+                <h2 className="text-2xl font-bold tracking-tight text-white">Álbuns</h2>
+                <p className="text-xs text-zinc-400">Nenhum álbum encontrado.</p>
+              </section>
+            ) : null)}
 
-            <section className="space-y-2.5">
+            {visibleSearchCategories['Músicas'] && <section className="space-y-2.5">
               <h2 className="mb-3 text-xl font-bold tracking-tight text-white">Músicas</h2>
               {searchTracks.length === 0 && searchTracksLoading ? (
                 <TrackListSkeleton count={6} />
@@ -874,7 +895,7 @@ export const CatalogFeed = memo(function CatalogFeed({
                   renderTrackRow(track, idx, searchTracks, false),
                 )
               )}
-            </section>
+            </section>}
           </div>
         ) : section === 'Recomendado' ? (
           <div className="space-y-10">
