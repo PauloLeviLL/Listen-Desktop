@@ -215,18 +215,22 @@ export class PlaybackManager {
     this.fromLocalDisk = false;
   }
 
-  private async stopEmbedAdapter(): Promise<void> {
+  private async stopEmbedAdapter(propagateError = false): Promise<void> {
     if (!this.embedAdapter) return;
     try {
       await this.embedAdapter.stop();
-    } catch {
-      // Ignora falha ao parar embed
+    } catch (error) {
+      if (propagateError) throw error;
     }
   }
 
   private attachAudioListeners(): void {
     this.audio.addEventListener('loadedmetadata', () => {
-      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
+      if (
+        this.modality === 'YOUTUBE EMBED' ||
+        !this.currentTrack ||
+        this.state === 'resolving'
+      ) return;
       if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
         this.duration = this.audio.duration;
         this.options.onLoadedMetadata?.(this.duration, this.currentTrack);
@@ -235,7 +239,11 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('timeupdate', () => {
-      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
+      if (
+        this.modality === 'YOUTUBE EMBED' ||
+        !this.currentTrack ||
+        this.state === 'resolving'
+      ) return;
       this.currentTime = this.audio.currentTime || 0;
       if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
         this.duration = this.audio.duration;
@@ -245,7 +253,7 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('play', () => {
-      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
+      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack || this.audio.paused) return;
       this.errorMessage = null;
       this.state = 'playing';
       this.options.onPlay?.(this.currentTrack, this.modality, this.fromLocalDisk);
@@ -254,11 +262,13 @@ export class PlaybackManager {
 
     this.audio.addEventListener('pause', () => {
       if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
+      if (!this.audio.paused) return;
       if (this.audio.ended) return;
       if (
         this.state !== 'unavailable' &&
         this.state !== 'error' &&
         this.state !== 'resolving' &&
+        this.state !== 'loading' &&
         this.state !== 'idle'
       ) {
         this.state = 'paused';
@@ -268,7 +278,12 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('ended', () => {
-      if (this.modality === 'YOUTUBE EMBED') return;
+      if (
+        this.modality === 'YOUTUBE EMBED' ||
+        !this.audio.ended ||
+        this.state === 'resolving' ||
+        this.state === 'loading'
+      ) return;
       const endedTrack = this.currentTrack;
       this.currentTime = 0;
       this.state = 'paused';
@@ -284,6 +299,7 @@ export class PlaybackManager {
       if (code === MediaError.MEDIA_ERR_ABORTED) {
         return;
       }
+      if (!this.audio.error) return;
       const track = this.currentTrack;
       if (!track) return;
 
@@ -355,7 +371,11 @@ export class PlaybackManager {
   }
 
   public notifyEmbedPause(currentTime: number, track: CatalogTrack | null): void {
-    if (this.modality !== 'YOUTUBE EMBED') return;
+    if (
+      this.modality !== 'YOUTUBE EMBED' ||
+      !this.currentTrack ||
+      (track && getTrackKey(this.currentTrack) !== getTrackKey(track))
+    ) return;
     this.currentTime = Math.max(0, currentTime);
     if (this.state !== 'unavailable' && this.state !== 'error' && this.state !== 'idle') {
       this.state = 'paused';
@@ -365,7 +385,11 @@ export class PlaybackManager {
   }
 
   public notifyEmbedEnded(track: CatalogTrack): void {
-    if (this.modality !== 'YOUTUBE EMBED') return;
+    if (
+      this.modality !== 'YOUTUBE EMBED' ||
+      !this.currentTrack ||
+      getTrackKey(this.currentTrack) !== getTrackKey(track)
+    ) return;
     this.currentTime = 0;
     this.state = 'paused';
     this.emit();
@@ -435,6 +459,30 @@ export class PlaybackManager {
       this.retriedExpiredStream = false;
     }
 
+    // Invalidate the previous audio before publishing the new track as resolving.
+    // The pause listener ignores this transition because the manager is already
+    // resolving, so it cannot report the old track as the current paused track.
+    this.state = 'resolving';
+    try {
+      this.audio.pause();
+    } catch {
+      // Ignore failures while stopping the previous audio source.
+    }
+    this.errorMessage = null;
+    this.emit();
+
+    try {
+      await this.stopEmbedAdapter(true);
+    } catch (err) {
+      if (this.isStale(requestId, signal)) return;
+      const message = err instanceof Error && err.message
+        ? `Não foi possível confirmar a parada da faixa anterior: ${err.message}`
+        : 'Não foi possível confirmar a parada da faixa anterior.';
+      this.markTrackError(track, message, requestId, signal);
+      return;
+    }
+    if (this.isStale(requestId, signal)) return;
+
     if (!isSameTrack) {
       this.currentTime = opts.initialPositionSeconds ?? 0;
       this.duration = track.durationSeconds > 0 ? track.durationSeconds : 0;
@@ -444,11 +492,7 @@ export class PlaybackManager {
 
     this.currentTrack = track;
     this.errorMessage = null;
-    this.state = 'resolving';
     this.emit();
-
-    await this.stopEmbedAdapter();
-    if (this.isStale(requestId, signal)) return;
 
     // 1. Precedência absoluta: reprodução LOCAL (arquivo local importado ou baixado offline)
     try {

@@ -140,6 +140,7 @@ class FakeAudio {
   paused = true;
   ended = false;
   error = null;
+  pauseEventGate = null;
 
   addEventListener(name, listener) {
     const listeners = this.listeners.get(name) ?? new Set();
@@ -156,8 +157,17 @@ class FakeAudio {
   }
 
   pause() {
+    const wasPaused = this.paused;
     this.paused = true;
-    this.dispatch('pause');
+    if (!wasPaused) {
+      const gate = this.pauseEventGate;
+      this.pauseEventGate = null;
+      if (gate) {
+        void gate.promise.then(() => this.dispatch('pause'));
+      } else {
+        this.dispatch('pause');
+      }
+    }
   }
 
   load() {}
@@ -170,6 +180,35 @@ class FakeAudio {
   removeAttribute(name) {
     if (name === 'src') this.src = '';
   }
+}
+
+function createControlledEmbedAdapter(stopGate, onStopRequested = () => {}) {
+  let activeTrack = null;
+  let pendingStop = null;
+  const loadedTracks = [];
+  const adapter = {
+    loadTrack(targetTrack) {
+      activeTrack = targetTrack;
+      loadedTracks.push(targetTrack);
+      return true;
+    },
+    play() {},
+    pause() {},
+    seek() {},
+    stop() {
+      if (pendingStop) return pendingStop;
+      if (!activeTrack) return Promise.resolve();
+      activeTrack = null;
+      if (!stopGate) return Promise.resolve();
+      onStopRequested();
+      pendingStop = stopGate.promise.finally(() => {
+        pendingStop = null;
+      });
+      return pendingStop;
+    },
+    setVolume() {},
+  };
+  return { adapter, loadedTracks };
 }
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -346,6 +385,7 @@ test('downloaded Tauri audio still resolves to an offline playback object URL', 
   globalThis.Audio = FakeAudio;
   const offlineTrack = track('downloaded-offline');
   const manager = new PlaybackManager();
+  const playingBeforeOffline = track('playing-before-offline');
   browser.storage.set('listen.audio.downloads.v1', JSON.stringify({
     'youtube:downloaded-offline': {
       key: 'youtube:downloaded-offline',
@@ -362,13 +402,17 @@ test('downloaded Tauri audio still resolves to an offline playback object URL', 
       validated: true,
     },
   }));
-  window.__TAURI_INTERNALS__ = {
-    invoke: async (command) => {
-      assert.equal(command, 'read_downloaded_track_bytes');
-      return new Array(4096).fill(1);
-    },
-  };
   try {
+    await manager.playTrack(playingBeforeOffline);
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getAudioElement().paused, false);
+
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command) => {
+        assert.equal(command, 'read_downloaded_track_bytes');
+        return new Array(4096).fill(1);
+      },
+    };
     await manager.playTrack(offlineTrack);
     assert.equal(manager.getSnapshot().state, 'playing');
     assert.equal(manager.getSnapshot().modality, 'LOCAL');
@@ -403,6 +447,441 @@ test('remote playback starts from its stream without waiting for a cache downloa
     assert.equal(manager.getSnapshot().state, 'playing');
     assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/audio/direct-stream');
     assert.equal(browser.fetchCalls.length, 0);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('switching tracks pauses the previous audio before the new remote resolution completes', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('switch-first');
+  const nextTrack = track('switch-next');
+  const resolutionStarted = deferred();
+  const pendingResolution = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: (target) => {
+      if (target.externalId === nextTrack.externalId) {
+        resolutionStarted.resolve();
+        return pendingResolution.promise;
+      }
+      return Promise.resolve({
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}`,
+      });
+    },
+  });
+  try {
+    await manager.playTrack(firstTrack);
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getAudioElement().paused, false);
+
+    const nextPlayback = manager.playTrack(nextTrack);
+    await resolutionStarted.promise;
+
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'resolving');
+    assert.equal(manager.getAudioElement().paused, true);
+
+    pendingResolution.resolve({
+      provider: nextTrack.provider,
+      externalId: nextTrack.externalId,
+      modality: 'LICENSED STREAM',
+      streamUrl: 'https://cdn.listen.test/switch-next',
+    });
+    await nextPlayback;
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/switch-next');
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a delayed pause event from the previous source cannot pause the newly playing track', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('delayed-pause-first');
+  const nextTrack = track('delayed-pause-next');
+  const releasePauseEvent = deferred();
+  const pauseEventQueued = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'LICENSED STREAM',
+      streamUrl: `https://cdn.listen.test/${target.externalId}`,
+    }),
+  });
+  const audio = manager.getAudioElement();
+  audio.pauseEventGate = {
+    promise: releasePauseEvent.promise,
+  };
+  audio.addEventListener('pause', () => pauseEventQueued.resolve());
+  try {
+    await manager.playTrack(firstTrack);
+    const nextPlayback = manager.playTrack(nextTrack);
+    await nextPlayback;
+
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(audio.paused, false);
+
+    releasePauseEvent.resolve();
+    await pauseEventQueued.promise;
+
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(audio.paused, false);
+  } finally {
+    releasePauseEvent.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a late resolution for B cannot replace C after a newer playback request', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const trackB = track('late-resolution-b');
+  const trackC = track('late-resolution-c');
+  const bResolutionStarted = deferred();
+  const bResolution = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: (target) => {
+      if (target.externalId === trackB.externalId) {
+        bResolutionStarted.resolve();
+        return bResolution.promise;
+      }
+      return Promise.resolve({
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}`,
+      });
+    },
+  });
+  try {
+    const playbackB = manager.playTrack(trackB);
+    await bResolutionStarted.promise;
+
+    await manager.playTrack(trackC);
+    assert.equal(manager.getSnapshot().track.externalId, trackC.externalId);
+    assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/late-resolution-c');
+    assert.equal(manager.getSnapshot().state, 'playing');
+
+    bResolution.resolve({
+      provider: trackB.provider,
+      externalId: trackB.externalId,
+      modality: 'LICENSED STREAM',
+      streamUrl: 'https://cdn.listen.test/late-resolution-b',
+    });
+    await playbackB;
+
+    assert.equal(manager.getSnapshot().track.externalId, trackC.externalId);
+    assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/late-resolution-c');
+    assert.equal(manager.getSnapshot().state, 'playing');
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a failed next-track resolution leaves the previous source paused and reports the failed track', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('failure-first');
+  const failedTrack = track('failure-next');
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      if (target.externalId === failedTrack.externalId) {
+        throw new Error('resolver unavailable');
+      }
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}`,
+      };
+    },
+  });
+  try {
+    await manager.playTrack(firstTrack);
+    await manager.playTrack(failedTrack);
+
+    const snapshot = manager.getSnapshot();
+    assert.equal(snapshot.track.externalId, failedTrack.externalId);
+    assert.equal(snapshot.state, 'error');
+    assert.equal(manager.getAudioElement().paused, true);
+    assert.equal(snapshot.sourceUrl, null);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a new YouTube track is not published or loaded until the previous embed confirms stop', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const nextTrack = track('lmnopqrstuv');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(
+    stopGate,
+    () => stopRequested.resolve(),
+  );
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  const snapshots = [];
+  manager.subscribe((snapshot) => snapshots.push(snapshot));
+  try {
+    await manager.playTrack(firstTrack);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+
+    const nextPlayback = manager.playTrack(nextTrack);
+    await stopRequested.promise;
+
+    assert.equal(manager.getSnapshot().track.externalId, firstTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'resolving');
+    assert.equal(snapshots.some((item) => item.track?.externalId === nextTrack.externalId), false);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+
+    stopGate.resolve();
+    await nextPlayback;
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().modality, 'YOUTUBE EMBED');
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [
+      firstTrack.externalId,
+      nextTrack.externalId,
+    ]);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a newer C request supersedes B while both wait for the same YouTube stop', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const trackB = track('lmnopqrstuv');
+  const trackC = track('mnopqrstuvw');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(
+    stopGate,
+    () => stopRequested.resolve(),
+  );
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  const snapshots = [];
+  manager.subscribe((snapshot) => snapshots.push(snapshot));
+  try {
+    await manager.playTrack(firstTrack);
+    const playbackB = manager.playTrack(trackB);
+    await stopRequested.promise;
+    const playbackC = manager.playTrack(trackC);
+
+    stopGate.resolve();
+    await Promise.all([playbackB, playbackC]);
+
+    assert.equal(manager.getSnapshot().track.externalId, trackC.externalId);
+    assert.equal(loadedTracks.some((item) => item.externalId === trackB.externalId), false);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [
+      firstTrack.externalId,
+      trackC.externalId,
+    ]);
+    assert.equal(snapshots.some((item) => item.track?.externalId === trackB.externalId), false);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a rejected YouTube stop confirmation reports an error and never loads the requested track', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const nextTrack = track('lmnopqrstuv');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(
+    stopGate,
+    () => stopRequested.resolve(),
+  );
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  try {
+    await manager.playTrack(firstTrack);
+    const nextPlayback = manager.playTrack(nextTrack);
+    await stopRequested.promise;
+    stopGate.reject(new Error('stop confirmation timed out'));
+    await nextPlayback;
+
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /confirmar a parada/i);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('callbacks carrying the previous YouTube track cannot pause or end the new track', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const currentTrack = track('lmnopqrstuv');
+  const callbackEvents = [];
+  const { adapter } = createControlledEmbedAdapter(null);
+  const manager = new PlaybackManager({
+    onPause: (_position, target) => callbackEvents.push(`pause:${target?.externalId}`),
+    onEnded: (target) => callbackEvents.push(`ended:${target.externalId}`),
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  try {
+    await manager.playTrack(firstTrack);
+    await manager.playTrack(currentTrack);
+    assert.equal(manager.getSnapshot().track.externalId, currentTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'loading');
+
+    manager.notifyEmbedPause(45, firstTrack);
+    manager.notifyEmbedEnded(firstTrack);
+    assert.equal(manager.getSnapshot().track.externalId, currentTrack.externalId);
+    assert.equal(manager.getSnapshot().currentTime, 0);
+    assert.equal(manager.getSnapshot().state, 'loading');
+    assert.deepEqual(callbackEvents, []);
+
+    manager.notifyEmbedPlay(currentTrack);
+    manager.notifyEmbedPause(12, currentTrack);
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(manager.getSnapshot().currentTime, 12);
+    assert.deepEqual(callbackEvents, [`pause:${currentTrack.externalId}`]);
+
+    manager.notifyEmbedEnded(firstTrack);
+    assert.equal(manager.getSnapshot().track.externalId, currentTrack.externalId);
+    assert.equal(manager.getSnapshot().currentTime, 12);
+    assert.deepEqual(callbackEvents, [`pause:${currentTrack.externalId}`]);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('switching between licensed audio and YouTube embed keeps the active modality and source aligned', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const licensedTrack = track('licensed-before-embed');
+  const youtubeTrack = track('abcdefghijk');
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => target.externalId === youtubeTrack.externalId
+      ? {
+          provider: target.provider,
+          externalId: target.externalId,
+          modality: 'YOUTUBE EMBED',
+          embedVideoId: 'abcdefghijk',
+        }
+      : {
+          provider: target.provider,
+          externalId: target.externalId,
+          modality: 'LICENSED STREAM',
+          streamUrl: `https://cdn.listen.test/${target.externalId}`,
+        },
+  });
+  let stopped = 0;
+  manager.setYouTubeEmbedAdapter({
+    loadTrack: async () => true,
+    play() {},
+    pause() {},
+    seek() {},
+    stop() { stopped += 1; },
+    setVolume() {},
+  });
+  try {
+    await manager.playTrack(licensedTrack);
+    await manager.playTrack(youtubeTrack);
+    assert.equal(manager.getAudioElement().paused, true);
+    assert.equal(manager.getSnapshot().track.externalId, youtubeTrack.externalId);
+    assert.equal(manager.getSnapshot().modality, 'YOUTUBE EMBED');
+    assert.equal(manager.getSnapshot().sourceUrl, 'https://www.youtube-nocookie.com/embed/abcdefghijk');
+
+    await manager.playTrack(licensedTrack);
+    assert.equal(manager.getSnapshot().track.externalId, licensedTrack.externalId);
+    assert.equal(manager.getSnapshot().modality, 'LICENSED STREAM');
+    assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/licensed-before-embed');
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.ok(stopped >= 2);
   } finally {
     manager.dispose();
     globalThis.Audio = previousAudio;

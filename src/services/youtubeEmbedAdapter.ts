@@ -4,6 +4,7 @@ import type { YouTubeEmbedAdapter } from './playbackManager';
 const YT_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 const YT_IFRAME_SCRIPT_ID = 'listen-youtube-iframe-api';
 const YT_HOST_CONTAINER_ID = 'listen-youtube-embed-host';
+const STOP_CONFIRMATION_TIMEOUT_MS = 5000;
 
 interface YTPlayerInstance {
   loadVideoById: (
@@ -36,12 +37,21 @@ interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  getVideoUrl: () => string;
   destroy?: () => void;
 }
 
 interface YTPlayerEvent {
   target: YTPlayerInstance;
   data: number;
+}
+
+interface YTStopWaiter {
+  player: YTPlayerInstance;
+  videoId: string;
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timeoutId: number;
 }
 
 interface YTPlayerOptions {
@@ -230,6 +240,12 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
   private muted = false;
   private tickTimer: number | null = null;
   private endedEmittedForTrack = false;
+  private stopWaiter: YTStopWaiter | null = null;
+  private pendingStop: Promise<void> | null = null;
+  private playerGeneration = 0;
+  private quarantineError: string | null = null;
+  private quarantinedPlayer: YTPlayerInstance | null = null;
+  private disposed = false;
 
   public constructor(callbacks: ListenYouTubeEmbedAdapterCallbacks = {}) {
     this.callbacks = callbacks;
@@ -273,6 +289,10 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
   }
 
   private async ensurePlayer(initialVideoId: string): Promise<YTPlayerInstance> {
+    if (this.disposed) {
+      throw new Error('O adapter do player do YouTube já foi descartado.');
+    }
+
     if (this.player && this.isReady) {
       return this.player;
     }
@@ -283,6 +303,10 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
 
     this.readyPromise = (async () => {
       const YT = await loadYouTubeIframeApi();
+      if (this.disposed) {
+        throw new Error('O adapter do player do YouTube já foi descartado.');
+      }
+      const generation = this.playerGeneration;
       const elementId = this.ensureHostContainer();
 
       // Em WebView2/Tauri, usar origin HTTP/HTTPS quando disponível evita origin=null bloqueado
@@ -304,7 +328,7 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
         }, 10000);
 
         const playerVars: Record<string, string | number> = {
-          autoplay: 1,
+          autoplay: 0,
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -327,6 +351,11 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
           events: {
             onReady: (event) => {
               window.clearTimeout(timeoutId);
+              if (generation !== this.playerGeneration || this.quarantineError) {
+                settled = true;
+                reject(new Error('Instância antiga do player do YouTube invalidada.'));
+                return;
+              }
               this.player = event.target;
               this.isReady = true;
               this.applyVolumeInternal(event.target);
@@ -336,11 +365,20 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
               }
             },
             onStateChange: (event) => {
-              this.handleStateChange(event.data, YT.PlayerState);
+              this.handlePlayerStateEvent(event, YT.PlayerState);
             },
             onError: (event) => {
-              window.clearTimeout(timeoutId);
               const message = describeYouTubeError(event.data);
+              if (!this.isCurrentPlayerEvent(event)) {
+                if (!settled) {
+                  window.clearTimeout(timeoutId);
+                  settled = true;
+                  this.readyPromise = null;
+                  reject(new Error(message));
+                }
+                return;
+              }
+              window.clearTimeout(timeoutId);
               this.stopProgressLoop();
               const failedTrack = this.activeTrack;
               const definitive = isDefinitiveYouTubePlaybackError(event.data);
@@ -452,7 +490,99 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     }
   }
 
+  private getPlayerVideoId(player: YTPlayerInstance): string | null {
+    try {
+      return extractYouTubeVideoId({
+        provider: 'youtube',
+        externalId: '',
+        streamUrl: player.getVideoUrl(),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  private isCurrentPlayerEvent(event: YTPlayerEvent): boolean {
+    if (this.player && event.target !== this.player) return false;
+    if (!this.activeTrack) return false;
+
+    const expectedVideoId = extractYouTubeVideoId(this.activeTrack);
+    return Boolean(
+      expectedVideoId && this.getPlayerVideoId(event.target) === expectedVideoId,
+    );
+  }
+
+  private handlePlayerStateEvent(
+    event: YTPlayerEvent,
+    playerStates: YTNamespace['PlayerState'],
+  ): void {
+    const waiter = this.stopWaiter;
+    if (waiter && event.target === waiter.player) {
+      this.confirmStopIfObserved(waiter, event.data);
+      if (this.stopWaiter) return;
+    }
+
+    if (
+      !this.isCurrentPlayerEvent(event) ||
+      event.data !== event.target.getPlayerState()
+    ) {
+      return;
+    }
+
+    this.handleStateChange(event.data, playerStates);
+  }
+
+  private confirmStopIfObserved(waiter: YTStopWaiter, eventState: number): void {
+    const actualState = waiter.player.getPlayerState();
+    const playerStates = window.YT?.PlayerState;
+    const isPlaying = actualState === playerStates?.PLAYING ||
+      actualState === playerStates?.BUFFERING;
+    const actualVideoId = this.getPlayerVideoId(waiter.player);
+
+    if (
+      eventState !== actualState ||
+      isPlaying ||
+      (actualVideoId !== null && actualVideoId !== waiter.videoId)
+    ) {
+      return;
+    }
+
+    this.finishStopWaiter(waiter);
+  }
+
+  private finishStopWaiter(waiter: YTStopWaiter): void {
+    if (this.stopWaiter !== waiter) return;
+    window.clearTimeout(waiter.timeoutId);
+    this.stopWaiter = null;
+    waiter.resolve();
+  }
+
   public async loadTrack(track: CatalogTrack, autoplay: boolean): Promise<boolean> {
+    if (this.disposed) {
+      this.callbacks.onUnavailable?.(
+        'O adapter do player do YouTube já foi descartado.',
+        track,
+      );
+      return false;
+    }
+
+    if (this.pendingStop) {
+      await this.pendingStop;
+    }
+
+    if (this.disposed) {
+      this.callbacks.onUnavailable?.(
+        'O adapter do player do YouTube já foi descartado.',
+        track,
+      );
+      return false;
+    }
+
+    if (this.quarantineError) {
+      this.callbacks.onUnavailable?.(this.quarantineError, track);
+      return false;
+    }
+
     const videoId = extractYouTubeVideoId(track);
     if (!videoId) {
       this.callbacks.onUnavailable?.(
@@ -513,15 +643,93 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     this.player.seekTo(seconds, true);
   }
 
-  public async stop(): Promise<void> {
+  public stop(): Promise<void> {
+    if (this.pendingStop) return this.pendingStop;
+
     this.stopProgressLoop();
+    const stoppingTrack = this.activeTrack;
     this.activeTrack = null;
     this.endedEmittedForTrack = false;
-    if (!this.player || !this.isReady) return;
+    if (!stoppingTrack) return Promise.resolve();
+
+    const operation = this.stopAndConfirm(stoppingTrack);
+    const trackedOperation = operation.finally(() => {
+      if (this.pendingStop === trackedOperation) this.pendingStop = null;
+    });
+    this.pendingStop = trackedOperation;
+    return trackedOperation;
+  }
+
+  private async stopAndConfirm(track: CatalogTrack): Promise<void> {
+    const player = this.player && this.isReady ? this.player : null;
+    if (!player) return;
+
+    const videoId = this.getPlayerVideoId(player) ?? extractYouTubeVideoId(track);
+    if (!videoId) return;
+
+    const playerStates = window.YT?.PlayerState;
+    const stateBeforeStop = player.getPlayerState();
+    const wasActive = stateBeforeStop === playerStates?.PLAYING ||
+      stateBeforeStop === playerStates?.BUFFERING;
+    if (!wasActive) return;
+
+    await new Promise<void>((resolve, reject) => {
+      const waiter: YTStopWaiter = {
+        player,
+        videoId,
+        resolve,
+        reject,
+        timeoutId: window.setTimeout(() => {
+          if (this.stopWaiter !== waiter) return;
+          this.stopWaiter = null;
+          const destroyError = this.invalidatePlayerAfterStopTimeout(player);
+          reject(
+            destroyError
+              ? new Error(
+                  'Tempo esgotado ao confirmar a parada do YouTube. A instância foi invalidada, mas não pôde ser destruída; novas faixas foram bloqueadas.',
+                  { cause: destroyError },
+                )
+              : new Error('Tempo esgotado ao confirmar a parada do YouTube.'),
+          );
+        }, STOP_CONFIRMATION_TIMEOUT_MS),
+      };
+      this.stopWaiter = waiter;
+
+      try {
+        player.stopVideo();
+        this.confirmStopIfObserved(waiter, player.getPlayerState());
+      } catch (error) {
+        window.clearTimeout(waiter.timeoutId);
+        this.stopWaiter = null;
+        reject(error instanceof Error ? error : new Error('Falha ao parar o player do YouTube.'));
+      }
+    });
+  }
+
+  private invalidatePlayerAfterStopTimeout(player: YTPlayerInstance): Error | null {
+    if (this.player === player) {
+      this.playerGeneration += 1;
+      this.player = null;
+      this.playerElementId = null;
+      this.readyPromise = null;
+      this.isReady = false;
+    }
+    this.activeTrack = null;
+    this.endedEmittedForTrack = false;
+
     try {
-      this.player.stopVideo();
-    } catch {
-      // Ignora erro ao parar player
+      if (!player.destroy) {
+        throw new Error('A API do player não disponibiliza destroy().');
+      }
+      player.destroy();
+      this.quarantineError = null;
+      this.quarantinedPlayer = null;
+      return null;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'erro desconhecido';
+      this.quarantinedPlayer = player;
+      this.quarantineError = `O player anterior não pôde ser destruído (${detail}); a reprodução via YouTube foi bloqueada por segurança.`;
+      return error instanceof Error ? error : new Error(detail);
     }
   }
 
@@ -534,18 +742,46 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    this.playerGeneration += 1;
     this.stopProgressLoop();
     this.activeTrack = null;
-    if (this.player) {
+    // A rejeição continua disponível a quem aguarda stop(), mas não fica sem handler
+    // caso o descarte aconteça enquanto nenhum chamador observa a operação.
+    void this.pendingStop?.catch(() => undefined);
+    if (this.stopWaiter) {
+      window.clearTimeout(this.stopWaiter.timeoutId);
+      this.stopWaiter.reject(new Error('Player do YouTube descartado durante a parada.'));
+      this.stopWaiter = null;
+    }
+    const playerToDispose = this.player ?? this.quarantinedPlayer;
+    let destroySucceeded = !playerToDispose;
+    if (playerToDispose) {
       try {
-        this.player.stopVideo();
-        this.player.destroy?.();
+        playerToDispose.stopVideo();
       } catch {
-        // Ignora erro na destruição do player
+        // A falha ao parar não deve impedir a tentativa de destruição.
+      }
+      try {
+        if (!playerToDispose.destroy) {
+          throw new Error('A API do player não disponibiliza destroy().');
+        }
+        playerToDispose.destroy();
+        destroySucceeded = true;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'erro desconhecido';
+        this.quarantineError ??= `O player do YouTube não pôde ser destruído durante o descarte (${detail}); ele permanece invalidado.`;
       }
     }
     this.player = null;
+    this.playerElementId = null;
     this.readyPromise = null;
     this.isReady = false;
+    if (destroySucceeded) {
+      this.quarantinedPlayer = null;
+      this.quarantineError = null;
+    } else if (playerToDispose) {
+      this.quarantinedPlayer = playerToDispose;
+    }
   }
 }
