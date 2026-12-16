@@ -10,6 +10,7 @@ const { NowPlayingPanel } = await import('../src/components/NowPlayingPanel.tsx'
 const { PlayerBar } = await import('../src/components/PlayerBar.tsx');
 const { AvatarGroup } = await import('../src/components/ui/avatar-group.tsx');
 const albumTheme = await import('../src/utils/albumArtworkTheme.ts');
+const { LibraryDock } = await import('../src/components/LibraryDock.tsx');
 
 const response = (users, totalCount = users.length) => ({ users, totalCount });
 const user = (username, displayName = username) => ({ username, displayName, avatarUrl: null });
@@ -119,6 +120,10 @@ test('NowPlayingPanel places the three-stop gradient on the outer playback scree
     playbackHtml,
     /<aside[^>]*style="background-image:linear-gradient\(to bottom, #1f2933 0%, #12171d 50%, #000000 100%\)"/,
   );
+  assert.match(playbackHtml, /<aside[^>]*class="[^"]*rounded-xl border-0 outline-none ring-0 shadow-none bg-panel/);
+  assert.doesNotMatch(playbackHtml.match(/<aside[^>]*>/)?.[0] ?? '', /border-white|ring-white|outline-white|shadow-(?!none)/);
+  assert.match(playbackHtml, /class="no-scrollbar flex-1 space-y-5 overflow-y-auto p-4\.5"/);
+  assert.match(playbackHtml, /class="max-h-88[^\"]*rounded-xl border border-white\/10/);
   assert.equal((playbackHtml.match(/linear-gradient\(to bottom/g) ?? []).length, 1);
   assert.match(playbackHtml, /style="background-color:#26323e;color:#ffffff" class="max-h-88/);
   assert.doesNotMatch(playbackHtml, /background-color:#000000|bg-\[#0d0d10\]/);
@@ -128,7 +133,39 @@ test('NowPlayingPanel places the three-stop gradient on the outer playback scree
   assert.doesNotMatch(queueHtml, /linear-gradient\(to bottom/);
 });
 
-test('PlayerBar shares the artwork theme, tints its surface and progress, and keeps fallback without a track', () => {
+test('LibraryDock keeps its centered fixed position and sits 24px above the original offset', () => {
+  const dockHtml = renderToStaticMarkup(createElement(LibraryDock, {
+    expanded: false,
+    likedTracks: [],
+    trendingTracks: [],
+    localTracks: [],
+    downloadEntries: {},
+    offlineCollections: {},
+    downloadedRecords: {},
+    playlists: [],
+    selectedPlaylistId: null,
+    activeFilter: null,
+    currentTrackKey: null,
+    isPlaying: false,
+    onToggleExpanded() {},
+    onSelectFilter() {},
+    onOpenLikesTab() {},
+    onSelectPlaylist() {},
+    onOpenCreatePlaylistPage() {},
+    onCreatePlaylist: async () => {},
+    onFocusSearch() {},
+    onImportLocalFiles() {},
+    onPlayTrack() {},
+    onRetryTrackDownload() {},
+    onCancelTrackDownload() {},
+    onRetryCollectionFailed() {},
+    onNotify() {},
+  }));
+
+  assert.match(dockHtml, /class="pointer-events-none fixed bottom-29 left-1\/2/);
+});
+
+test('PlayerBar uses the lyrics card accent, preserves progress tint, and keeps fallback without a track', () => {
   const baseProps = {
     track, isPlaying: false, currentTime: 30, duration: 120, shuffle: false, repeat: 'off',
     isLiked: false, panel: null, volume: 50, muted: false,
@@ -145,7 +182,8 @@ test('PlayerBar shares the artwork theme, tints its surface and progress, and ke
   }));
   const blueHtml = renderToStaticMarkup(createElement(PlayerBar, { ...baseProps, artworkTheme: blueTheme }));
 
-  assert.match(redHtml, /background-color:#121212/);
+  const playerBackground = redHtml.match(/<div style="background-color:(#[0-9a-f]{6})"/)?.[1];
+  assert.equal(playerBackground, redTheme.lyricsAccent);
   assert.match(redHtml, /--player-progress-color:color-mix\(in srgb, #5f2020 48%, white\)/);
   assert.match(redHtml, /style="--fill:25%;--player-progress-color:/);
   assert.match(redHtml, /text-sm font-semibold text-white">Track/);
@@ -157,6 +195,14 @@ test('PlayerBar shares the artwork theme, tints its surface and progress, and ke
   assert.match(redHtml, /aria-label="Progresso da faixa"/);
   assert.match(redHtml, /aria-label="Reproduzir"/);
   assert.match(redHtml, /aria-label="Próxima"/);
+
+  const lyricsPanelHtml = renderToStaticMarkup(createElement(NowPlayingPanel, {
+    panel: 'nowPlaying', track, artworkTheme: redTheme, currentTime: 0, isLiked: false,
+    queue: [], playlists: [], onClose() {}, onToggleLike() {}, onAddTrackToPlaylist() {},
+    onPlayTrack() {}, onMoveQueueItem() {}, onRemoveQueueItem() {}, onSelectArtist() {}, onOpenUser() {},
+  }));
+  const lyricsCardBackground = lyricsPanelHtml.match(/style="background-color:(#[0-9a-f]{6});color:[^"]+" class="max-h-88/)?.[1];
+  assert.equal(lyricsCardBackground, playerBackground);
 
   const fallbackHtml = renderToStaticMarkup(createElement(PlayerBar, { ...baseProps, track: null }));
   assert.match(fallbackHtml, /class="grid h-22[^\"]*bg-\[#0d0d10\]/);

@@ -461,7 +461,7 @@ export function LibraryDock({
   };
 
   return (
-    <div className="pointer-events-none fixed bottom-23 left-1/2 z-30 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center overflow-visible px-3.5">
+    <div className="pointer-events-none fixed bottom-29 left-1/2 z-30 flex w-full max-w-2xl -translate-x-1/2 flex-col items-center overflow-visible px-3.5">
       {expanded && (
         <div className="pointer-events-auto mb-2.5 w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-surface shadow-2xl">
           <div className="flex items-center justify-between border-b border-white/8 bg-[#101013] px-4.5 py-3">

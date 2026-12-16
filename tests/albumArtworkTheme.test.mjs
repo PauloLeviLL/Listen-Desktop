@@ -124,7 +124,6 @@ test('In My Life reference color transforms to the target base, middle, lyrics c
     middle: '#422311',
     lyricsAccent: '#640000',
     lyricsText: '#ffffff',
-    playerBackground: '#121212',
   });
 });
 
@@ -147,7 +146,6 @@ test('transformed palettes remain bounded, distinct by artwork, and deterministi
   assert.equal(new Set(themes.map((theme) => theme.base)).size, themes.length);
   assert.equal(new Set(themes.map((theme) => theme.middle)).size, themes.length);
   assert.equal(new Set(themes.map((theme) => theme.lyricsAccent)).size, themes.length);
-  assert.ok(themes.every((theme) => theme.playerBackground === '#121212'));
   assert.ok(themes.every((theme) => theme.lyricsText === '#ffffff'));
 });
 

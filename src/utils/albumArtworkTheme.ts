@@ -3,7 +3,6 @@ export interface AlbumArtworkTheme {
   middle: string;
   lyricsAccent: string;
   lyricsText: string;
-  playerBackground: string;
 }
 
 export interface ArtworkColorSample {
@@ -19,7 +18,6 @@ export const DEFAULT_ALBUM_ARTWORK_THEME: AlbumArtworkTheme = {
   middle: '#12171d',
   lyricsAccent: '#26323e',
   lyricsText: '#ffffff',
-  playerBackground: '#121212',
 };
 
 const TARGET_VIBRANT_CHROMA = 0.16;
@@ -255,7 +253,6 @@ export function createAlbumArtworkTheme(base: string | null): AlbumArtworkTheme 
     middle,
     lyricsAccent,
     lyricsText: '#ffffff',
-    playerBackground: '#121212',
   };
 }
 

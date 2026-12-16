@@ -124,7 +124,7 @@ export function NowPlayingPanel({
   return (
     <aside
       style={panel === 'nowPlaying' ? { backgroundImage: getLyricsPanelGradient(artworkTheme) } : undefined}
-      className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-panel transition-[background-image] duration-700 ease-out xl:w-90 motion-reduce:transition-none"
+      className="flex w-80 shrink-0 flex-col overflow-hidden rounded-xl border-0 outline-none ring-0 shadow-none bg-panel transition-[background-image] duration-700 ease-out xl:w-90 motion-reduce:transition-none"
     >
       <div className="flex items-center justify-between border-b border-white/10 px-4.5 py-3.5">
         <div className="flex items-center gap-2.5">
@@ -138,7 +138,7 @@ export function NowPlayingPanel({
         </IconButton>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4.5">
+      <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto p-4.5">
         {panel === 'nowPlaying' && (
           <>
             {!track ? (
