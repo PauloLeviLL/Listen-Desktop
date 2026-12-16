@@ -3,6 +3,7 @@ export interface AlbumArtworkTheme {
   middle: string;
   lyricsAccent: string;
   lyricsText: string;
+  playerBackground: string;
 }
 
 export interface ArtworkColorSample {
@@ -18,17 +19,21 @@ export const DEFAULT_ALBUM_ARTWORK_THEME: AlbumArtworkTheme = {
   middle: '#12171d',
   lyricsAccent: '#26323e',
   lyricsText: '#ffffff',
+  playerBackground: '#121212',
 };
 
 const TARGET_VIBRANT_CHROMA = 0.16;
 const VIBRANT_CHROMA_RANGE = 0.18;
-const SELECTED_BASE_CHROMA_SCALE = 0.84;
-const MIDDLE_LIGHTNESS_SCALE = 0.78;
-const MIDDLE_CHROMA_SCALE = 0.565;
-const ACCENT_HUE_SHIFT_DEGREES = -6.5;
-const ACCENT_LIGHTNESS_SCALE = 0.795;
-const ACCENT_SATURATION_SCALE = 1.05;
-const MAXIMUM_ACCENT_SATURATION = 0.78;
+const SELECTED_BASE_LIGHTNESS_SCALE = 0.762;
+const SELECTED_BASE_CHROMA_SCALE = 0.944;
+const SELECTED_BASE_HUE_SHIFT_DEGREES = -4.18;
+const MIDDLE_LIGHTNESS_SCALE = 0.74972;
+const MIDDLE_CHROMA_SCALE = 0.592;
+const MIDDLE_HUE_SHIFT_DEGREES = 4.4146;
+const ACCENT_HUE_SHIFT_DEGREES = -20;
+const ACCENT_LIGHTNESS_SCALE = 0.775;
+const ACCENT_SATURATION_SCALE = 1.5;
+const MAXIMUM_ACCENT_SATURATION = 1;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -157,9 +162,9 @@ export function selectVibrantColor(samples: ArtworkColorSample[]): string | null
   });
   const selected = ranked.reduce((best, current) => current.score > best.score ? current : best).candidate;
   return oklchToHex(
-    selected.lightness,
+    selected.lightness * SELECTED_BASE_LIGHTNESS_SCALE,
     selected.chroma * SELECTED_BASE_CHROMA_SCALE,
-    selected.hue,
+    selected.hue + SELECTED_BASE_HUE_SHIFT_DEGREES,
   );
 }
 
@@ -233,7 +238,11 @@ export function createAlbumArtworkTheme(base: string | null): AlbumArtworkTheme 
   const [lightness, a, b] = rgbToOklab({ red, green, blue, population: 1 });
   const chroma = Math.hypot(a, b);
   const hue = (Math.atan2(b, a) * 180) / Math.PI;
-  const middle = oklchToHex(lightness * MIDDLE_LIGHTNESS_SCALE, chroma * MIDDLE_CHROMA_SCALE, hue);
+  const middle = oklchToHex(
+    lightness * MIDDLE_LIGHTNESS_SCALE,
+    chroma * MIDDLE_CHROMA_SCALE,
+    hue + MIDDLE_HUE_SHIFT_DEGREES,
+  );
   const [hslHue, hslSaturation, hslLightness] = rgbToHsl([red, green, blue]);
   const accentSaturation = Math.min(hslSaturation * ACCENT_SATURATION_SCALE, MAXIMUM_ACCENT_SATURATION);
   const lyricsAccent = hslToHex(
@@ -246,6 +255,7 @@ export function createAlbumArtworkTheme(base: string | null): AlbumArtworkTheme 
     middle,
     lyricsAccent,
     lyricsText: '#ffffff',
+    playerBackground: '#121212',
   };
 }
 

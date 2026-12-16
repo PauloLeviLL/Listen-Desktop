@@ -38,7 +38,7 @@ test('final selected color reduces chroma while preserving the source hue', () =
   const selectedOklch = themeUtils.getOklchColor(selected);
   assert.ok(selectedOklch.chroma < sourceOklch.chroma);
   assert.ok(selectedOklch.chroma > sourceOklch.chroma * 0.75);
-  assert.ok(Math.abs(selectedOklch.hue - sourceOklch.hue) < 1);
+  assert.ok(Math.abs(selectedOklch.hue - sourceOklch.hue) < 5);
 });
 
 test('selection discards achromatic, excessively dark, excessively light, and insignificant colors', () => {
@@ -56,15 +56,15 @@ test('color candidates with nearly identical perceptual colors are deduplicated'
     { red: 95, green: 32, blue: 32, population: 800 },
     { red: 97, green: 33, blue: 33, population: 700 },
   ]);
-  assert.equal(color, '#5a2524');
+  assert.equal(color, '#450b12');
 });
 
 test('derived middle color and tonal accent match the requested transformations', () => {
   const theme = themeUtils.createAlbumArtworkTheme('#5f2020');
-  assert.equal(theme.middle, '#3b1a19');
+  assert.equal(theme.middle, '#391714');
   const baseHue = themeUtils.getOklchColor(theme.base).hue;
   const accentHue = themeUtils.getOklchColor(theme.lyricsAccent).hue;
-  assert.ok(Math.abs(baseHue - accentHue) < 10);
+  assert.ok(Math.abs(baseHue - accentHue) > 10 && Math.abs(baseHue - accentHue) < 25);
   assert.ok(themeUtils.getOklchColor(theme.lyricsAccent).chroma < themeUtils.getOklchColor('#65000b').chroma);
 });
 
@@ -111,8 +111,44 @@ test('lyrics gradient keeps color stops fixed at 0%, 50%, and 100%', () => {
   const theme = themeUtils.createAlbumArtworkTheme('#5f2020');
   assert.equal(
     themeUtils.getLyricsPanelGradient(theme),
-    'linear-gradient(to bottom, #5f2020 0%, #3b1a19 50%, #000000 100%)',
+    'linear-gradient(to bottom, #5f2020 0%, #391714 50%, #000000 100%)',
   );
+});
+
+test('In My Life reference color transforms to the target base, middle, lyrics card, and neutral player surface', () => {
+  // The project does not include this track artwork; use the reported current representative color as sample input.
+  const base = themeUtils.selectVibrantColor([{ red: 148, green: 84, blue: 47, population: 1000 }]);
+  assert.equal(base, '#6d3214');
+  assert.deepEqual(themeUtils.createAlbumArtworkTheme(base), {
+    base: '#6d3214',
+    middle: '#422311',
+    lyricsAccent: '#640000',
+    lyricsText: '#ffffff',
+    playerBackground: '#121212',
+  });
+});
+
+test('transformed palettes remain bounded, distinct by artwork, and deterministic', () => {
+  const palettes = [
+    [{ red: 148, green: 84, blue: 47, population: 1000 }],
+    [{ red: 26, green: 74, blue: 129, population: 1000 }],
+    [{ red: 35, green: 92, blue: 53, population: 1000 }],
+  ];
+  const themes = palettes.map((palette) => {
+    const first = themeUtils.selectVibrantColor(palette);
+    const second = themeUtils.selectVibrantColor(palette);
+    assert.equal(first, second);
+    assert.ok(first);
+    const metrics = themeUtils.getOklchColor(first);
+    assert.ok(metrics.lightness > 0.2 && metrics.lightness < 0.62);
+    assert.ok(metrics.chroma < 0.25);
+    return themeUtils.createAlbumArtworkTheme(first);
+  });
+  assert.equal(new Set(themes.map((theme) => theme.base)).size, themes.length);
+  assert.equal(new Set(themes.map((theme) => theme.middle)).size, themes.length);
+  assert.equal(new Set(themes.map((theme) => theme.lyricsAccent)).size, themes.length);
+  assert.ok(themes.every((theme) => theme.playerBackground === '#121212'));
+  assert.ok(themes.every((theme) => theme.lyricsText === '#ffffff'));
 });
 
 test('palette sampling keeps representative opaque colors and ignores transparent pixels', () => {

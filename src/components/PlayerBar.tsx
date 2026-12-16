@@ -117,7 +117,7 @@ export function PlayerBar({
   const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
   const playerThemeStyle = track && artworkTheme
-    ? { backgroundColor: `color-mix(in srgb, ${artworkTheme.middle} 45%, #0d0d10)` }
+    ? { backgroundColor: artworkTheme.playerBackground }
     : undefined;
   const progressThemeStyle = track && artworkTheme
     ? { '--player-progress-color': `color-mix(in srgb, ${artworkTheme.base} 48%, white)` } as CSSProperties

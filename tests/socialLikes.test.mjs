@@ -145,7 +145,7 @@ test('PlayerBar shares the artwork theme, tints its surface and progress, and ke
   }));
   const blueHtml = renderToStaticMarkup(createElement(PlayerBar, { ...baseProps, artworkTheme: blueTheme }));
 
-  assert.match(redHtml, /background-color:color-mix\(in srgb, #3b1a19 45%, #0d0d10\)/);
+  assert.match(redHtml, /background-color:#121212/);
   assert.match(redHtml, /--player-progress-color:color-mix\(in srgb, #5f2020 48%, white\)/);
   assert.match(redHtml, /style="--fill:25%;--player-progress-color:/);
   assert.match(redHtml, /text-sm font-semibold text-white">Track/);
@@ -153,7 +153,7 @@ test('PlayerBar shares the artwork theme, tints its surface and progress, and ke
   assert.match(redHtml, /text-right text-xs tabular-nums text-white">0:30/);
   assert.match(redHtml, /text-2xs text-white/);
   assert.notEqual(redTheme.middle, blueTheme.middle);
-  assert.notEqual(redHtml.match(/background-color:color-mix\([^;]+/)[0], blueHtml.match(/background-color:color-mix\([^;]+/)[0]);
+  assert.notEqual(redHtml.match(/--player-progress-color:[^\"]+/)[0], blueHtml.match(/--player-progress-color:[^\"]+/)[0]);
   assert.match(redHtml, /aria-label="Progresso da faixa"/);
   assert.match(redHtml, /aria-label="Reproduzir"/);
   assert.match(redHtml, /aria-label="Próxima"/);
