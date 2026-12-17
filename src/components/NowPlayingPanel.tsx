@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -81,6 +82,76 @@ function findActiveLyricIndex(lines: readonly LyricLine[], currentTime: number):
   return activeIndex >= 0 ? activeIndex : 0;
 }
 
+function NowPlayingTrackTitle({
+  title,
+  trackKey,
+  onClick,
+}: {
+  title: string;
+  trackKey: string;
+  onClick: () => void;
+}) {
+  const viewportRef = useRef<HTMLSpanElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [marquee, setMarquee] = useState({ enabled: false, duration: 0 });
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const text = textRef.current;
+    if (!viewport || !text) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const measure = () => {
+      const gap = Number.parseFloat(window.getComputedStyle(text).paddingInlineEnd) || 0;
+      const textWidth = text.scrollWidth - gap;
+      const distance = textWidth - viewport.clientWidth;
+      const enabled = !reducedMotion.matches && distance > 1;
+      const cycleDistance = textWidth + gap;
+      const duration = Math.max(4, (cycleDistance / 32) / 0.76);
+      setMarquee((current) => current.enabled === enabled && current.duration === duration
+        ? current
+        : { enabled, duration });
+    };
+
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(viewport);
+    observer?.observe(text);
+    window.addEventListener('resize', measure);
+    reducedMotion.addEventListener('change', measure);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+      reducedMotion.removeEventListener('change', measure);
+    };
+  }, [title, trackKey, marquee.enabled]);
+
+  const marqueeStyle = marquee.enabled
+    ? { '--now-playing-marquee-duration': `${marquee.duration}s` } as CSSProperties
+    : undefined;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={title}
+      className="block w-full min-w-0 text-left text-lg font-bold text-white hover:underline"
+    >
+      <span ref={viewportRef} className="now-playing-title-viewport">
+        {marquee.enabled ? (
+          <span key={trackKey} className="now-playing-title-track" style={marqueeStyle}>
+            <span ref={textRef} className="now-playing-title-copy" aria-hidden="true">{title}</span>
+            <span className="now-playing-title-copy" aria-hidden="true">{title}</span>
+          </span>
+        ) : (
+          <span ref={textRef} className="now-playing-title-static">{title}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 export function NowPlayingPanel({
   panel,
   track,
@@ -161,13 +232,12 @@ export function NowPlayingPanel({
 
                 <div className="flex items-start justify-between gap-2.5">
                   <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
+                    <NowPlayingTrackTitle
+                      key={currentKey ?? track.title}
+                      title={track.title}
+                      trackKey={currentKey ?? track.title}
                       onClick={() => onItemPress?.({ kind: 'title', track })}
-                      className="block w-full truncate text-left text-lg font-bold text-white hover:underline"
-                    >
-                      {track.title}
-                    </button>
+                    />
                     <button
                       type="button"
                       onClick={() => {

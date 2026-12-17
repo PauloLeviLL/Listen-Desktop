@@ -109,9 +109,24 @@
   }
 }
 
+@keyframes now-playing-title-marquee {
+  0%,
+  12% {
+    transform: translateX(0);
+  }
+  88%,
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eq-bar-live {
     animation: none !important;
+  }
+  .now-playing-title-track {
+    animation: none !important;
+    will-change: auto;
   }
   .range::-webkit-slider-thumb,
   .range::-moz-range-thumb {
@@ -153,6 +168,33 @@
   .eq-bar-live {
     transform-origin: bottom;
     animation: eq-bar 0.85s ease-in-out infinite;
+  }
+
+  .now-playing-title-viewport {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .now-playing-title-static {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+
+  .now-playing-title-track {
+    display: inline-flex;
+    width: max-content;
+    animation: now-playing-title-marquee var(--now-playing-marquee-duration) linear infinite;
+    will-change: transform;
+  }
+
+  .now-playing-title-copy {
+    flex: none;
+    padding-inline-end: 2rem;
   }
 
   .range {
