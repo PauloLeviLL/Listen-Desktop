@@ -411,6 +411,7 @@ export function PlayerBar({
             size="md"
             active={panel === 'nowPlaying'}
             onClick={() => onTogglePanel('nowPlaying')}
+            className="text-white"
           >
             <MicVocal className="size-4.5" />
           </IconButton>
@@ -420,6 +421,7 @@ export function PlayerBar({
             size="md"
             active={panel === 'queue'}
             onClick={() => onTogglePanel('queue')}
+            className="text-white"
           >
             <ListMusic className="size-4.5" />
           </IconButton>
@@ -433,6 +435,7 @@ export function PlayerBar({
               }
               size="md"
               onClick={handleConnectAudioDevice}
+              className="text-white"
             >
               <AudioOutputIcon className="size-4.5 shrink-0" />
             </IconButton>
@@ -449,13 +452,14 @@ export function PlayerBar({
               label={muted ? 'Ativar som' : 'Silenciar'}
               size="md"
               onClick={onToggleMute}
+              className="text-white"
             >
               <VolumeIcon className="size-4.5" />
             </IconButton>
 
             <input
               type="range"
-              className="range w-24 lg:w-28"
+              className="range volume-range w-24 lg:w-28"
               aria-label="Volume"
               min={0}
               max={100}
@@ -477,6 +481,7 @@ export function PlayerBar({
               }
               size="md"
               onClick={onToggleSidebarPanel}
+              className="text-white"
             >
               <PanelRight className="size-4.5" />
             </IconButton>
@@ -486,7 +491,7 @@ export function PlayerBar({
           {audioOutput && (
             <div
               title={audioOutput.name}
-              className="absolute right-14 top-full mt-0.5 flex max-w-44 items-center justify-end gap-1.5 text-2xs text-zinc-500"
+              className="absolute right-14 top-full mt-0.5 flex max-w-44 items-center justify-end gap-1.5 text-2xs text-white"
             >
               <AudioOutputIcon
                 className="size-3.5 shrink-0"

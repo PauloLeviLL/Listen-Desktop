@@ -291,6 +291,15 @@
     transition: opacity 0.15s;
   }
 
+  .volume-range::-webkit-slider-runnable-track {
+    background: #fff;
+  }
+
+  .volume-range::-moz-range-track,
+  .volume-range::-moz-range-progress {
+    background: #fff;
+  }
+
   .range:hover::-moz-range-thumb,
   .range:focus-visible::-moz-range-thumb {
     opacity: 1;
