@@ -141,6 +141,9 @@ class FakeAudio {
   ended = false;
   error = null;
   pauseEventGate = null;
+  playHandler = null;
+  playedSources = [];
+  loadedSources = [];
 
   addEventListener(name, listener) {
     const listeners = this.listeners.get(name) ?? new Set();
@@ -170,10 +173,18 @@ class FakeAudio {
     }
   }
 
-  load() {}
+  load() {
+    this.loadedSources.push(this.src);
+    this.error = null;
+  }
 
   async play() {
     this.paused = false;
+    this.playedSources.push(this.src);
+    if (this.playHandler) {
+      await this.playHandler(this);
+      return;
+    }
     this.dispatch('play');
   }
 
@@ -384,7 +395,15 @@ test('downloaded Tauri audio still resolves to an offline playback object URL', 
   const previousAudio = globalThis.Audio;
   globalThis.Audio = FakeAudio;
   const offlineTrack = track('downloaded-offline');
-  const manager = new PlaybackManager();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+      streamUrl: 'https://licensed.listen.test/playing-before-offline',
+    }),
+  });
   const playingBeforeOffline = track('playing-before-offline');
   browser.storage.set('listen.audio.downloads.v1', JSON.stringify({
     'youtube:downloaded-offline': {
@@ -448,6 +467,1098 @@ test('remote playback starts from its stream without waiting for a cache downloa
     assert.equal(manager.getAudioElement().src, 'https://cdn.listen.test/audio/direct-stream');
     assert.equal(browser.fetchCalls.length, 0);
   } finally {
+    manager.dispose();
+    await delay(300);
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('session restoration keeps local audio available without a remote resolver', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('local session restoration must not fetch remote audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const localTrack = { ...track('session-local'), isLocal: true, streamUrl: 'blob:session-local' };
+  const manager = new PlaybackManager();
+  try {
+    await manager.prepareSessionTrack(localTrack, 23);
+
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(manager.getSnapshot().modality, 'LOCAL');
+    assert.equal(manager.getAudioElement().src, 'blob:session-local');
+    assert.equal(manager.getAudioElement().currentTime, 23);
+    assert.deepEqual(manager.getAudioElement().playedSources, []);
+  } finally {
+    manager.dispose();
+    await delay(300);
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('session restoration publishes a new track only after the previous embed confirms stop', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('session preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const restoredTrack = track('session-restored');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(stopGate, () => stopRequested.resolve());
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => target.externalId === firstTrack.externalId
+      ? { provider: target.provider, externalId: target.externalId, modality: 'YOUTUBE EMBED', embedVideoId: target.externalId }
+      : {
+          provider: target.provider,
+          externalId: target.externalId,
+          available: true,
+          modality: 'LICENSED STREAM',
+          streamUrl: `https://licensed.listen.test/${target.externalId}`,
+        },
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  const snapshots = [];
+  manager.subscribe((snapshot) => snapshots.push(snapshot));
+  try {
+    await manager.playTrack(firstTrack);
+    const restoration = manager.prepareSessionTrack(restoredTrack, 32);
+    await stopRequested.promise;
+
+    assert.equal(manager.getSnapshot().track.externalId, firstTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'resolving');
+    assert.equal(snapshots.some((snapshot) => snapshot.track?.externalId === restoredTrack.externalId), false);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+
+    stopGate.resolve();
+    await restoration;
+    assert.equal(manager.getSnapshot().track.externalId, restoredTrack.externalId);
+    assert.equal(manager.getSnapshot().currentTime, 32);
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('failed session stop preserves the previous snapshot and never starts the requested restoration', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('session preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const restoredTrack = track('session-stop-failed');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(stopGate, () => stopRequested.resolve());
+  const errors = [];
+  const manager = new PlaybackManager({
+    onError: (message, target) => errors.push({ message, target }),
+    resolveRemotePlayback: async (target) => target.externalId === firstTrack.externalId
+      ? { provider: target.provider, externalId: target.externalId, modality: 'YOUTUBE EMBED', embedVideoId: target.externalId }
+      : {
+          provider: target.provider,
+          externalId: target.externalId,
+          available: true,
+          modality: 'LICENSED STREAM',
+          streamUrl: `https://licensed.listen.test/${target.externalId}`,
+        },
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  try {
+    await manager.playTrack(firstTrack);
+    const restoration = manager.prepareSessionTrack(restoredTrack, 44);
+    await stopRequested.promise;
+    stopGate.reject(new Error('stop confirmation timed out'));
+    await restoration;
+
+    assert.equal(manager.getSnapshot().track.externalId, firstTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /confirmar a parada/i);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+    assert.equal(errors.at(-1).target.externalId, restoredTrack.externalId);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('resume after failed session stop ends in error when the adapter has no active player', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('resume must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const previousTrack = track('abcdefghijk');
+  const restoreTrack = track('session-after-stop-failure');
+  let manager;
+  let activeEmbedTrack = null;
+  let playCalls = 0;
+  const loadedTracks = [];
+  const adapter = {
+    loadTrack: async (target, autoplay) => {
+      activeEmbedTrack = target;
+      loadedTracks.push({ target, autoplay });
+      if (autoplay) manager.notifyEmbedPlay(target);
+      return true;
+    },
+    play: () => {
+      playCalls += 1;
+      if (!activeEmbedTrack) return false;
+      manager.notifyEmbedPlay(activeEmbedTrack);
+      return true;
+    },
+    pause() {},
+    seek() {},
+    stop: () => {
+      if (!activeEmbedTrack) return Promise.resolve();
+      activeEmbedTrack = null;
+      return Promise.reject(new Error('stop confirmation timed out'));
+    },
+    setVolume() {},
+  };
+  manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  try {
+    await manager.playTrack(previousTrack);
+    const restored = manager.prepareSessionTrack(restoreTrack, 46);
+    await restored;
+
+    assert.equal(manager.getSnapshot().track.externalId, previousTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.equal(manager.getSnapshot().modality, 'YOUTUBE EMBED');
+    assert.deepEqual(loadedTracks.map(({ target }) => target.externalId), [previousTrack.externalId]);
+
+    await manager.togglePlayPause();
+    assert.equal(playCalls, 1);
+    assert.equal(manager.getSnapshot().track.externalId, previousTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /não está disponível para retomar/i);
+    assert.equal(loadedTracks.length, 1);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('YouTube adapter resumes normally when the active embed remains healthy', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('embed resume must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const currentTrack = track('abcdefghijk');
+  let manager;
+  let activeEmbedTrack = null;
+  let playCalls = 0;
+  const adapter = {
+    loadTrack: async (target, autoplay) => {
+      activeEmbedTrack = target;
+      if (autoplay) manager.notifyEmbedPlay(target);
+      return true;
+    },
+    play: () => {
+      if (!activeEmbedTrack) return false;
+      playCalls += 1;
+      manager.notifyEmbedPlay(activeEmbedTrack);
+      return true;
+    },
+    pause: () => manager.notifyEmbedPause(14, activeEmbedTrack),
+    seek() {},
+    stop: () => {
+      activeEmbedTrack = null;
+    },
+    setVolume() {},
+  };
+  manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  try {
+    await manager.playTrack(currentTrack);
+    assert.equal(manager.getSnapshot().state, 'playing');
+
+    await manager.togglePlayPause();
+    assert.equal(manager.getSnapshot().state, 'paused');
+    await manager.togglePlayPause();
+
+    assert.equal(playCalls, 1);
+    assert.equal(manager.getSnapshot().track.externalId, currentTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'playing');
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a blocked YouTube resume leaves PlaybackManager in a concrete error state', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('YouTube playback must not request a direct stream');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const currentTrack = track('abcdefghijk');
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter({
+    loadTrack: async () => true,
+    play: async () => { throw new Error('O navegador bloqueou o início da reprodução do YouTube.'); },
+    pause() {}, seek() {}, stop() {}, setVolume() {},
+  });
+  try {
+    await manager.playTrack(currentTrack);
+    assert.equal(manager.getSnapshot().state, 'loading');
+    await manager.togglePlayPause();
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /bloqueou o início/i);
+    assert.equal(manager.getSnapshot().track.externalId, currentTrack.externalId);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a newer session restoration supersedes an older one while both wait for the embed stop', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('session preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('abcdefghijk');
+  const olderRestore = track('session-older');
+  const newerRestore = track('session-newer');
+  const stopGate = deferred();
+  const stopRequested = deferred();
+  const { adapter, loadedTracks } = createControlledEmbedAdapter(stopGate, () => stopRequested.resolve());
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => target.externalId === firstTrack.externalId
+      ? { provider: target.provider, externalId: target.externalId, modality: 'YOUTUBE EMBED', embedVideoId: target.externalId }
+      : {
+          provider: target.provider,
+          externalId: target.externalId,
+          available: true,
+          modality: 'LICENSED STREAM',
+          streamUrl: `https://licensed.listen.test/${target.externalId}`,
+        },
+  });
+  manager.setYouTubeEmbedAdapter(adapter);
+  const snapshots = [];
+  manager.subscribe((snapshot) => snapshots.push(snapshot));
+  try {
+    await manager.playTrack(firstTrack);
+    const oldOperation = manager.prepareSessionTrack(olderRestore, 18);
+    await stopRequested.promise;
+    const newOperation = manager.prepareSessionTrack(newerRestore, 39);
+    stopGate.resolve();
+    await Promise.all([oldOperation, newOperation]);
+
+    assert.equal(manager.getSnapshot().track.externalId, newerRestore.externalId);
+    assert.equal(manager.getSnapshot().currentTime, 39);
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(snapshots.some((snapshot) => snapshot.track?.externalId === olderRestore.externalId), false);
+    assert.deepEqual(loadedTracks.map((item) => item.externalId), [firstTrack.externalId]);
+  } finally {
+    stopGate.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('session restoration loads only the resolved licensed URL and remains paused', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('session source preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('session-licensed');
+  const resolvedUrl = 'https://licensed.listen.test/session-audio';
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+      streamUrl: resolvedUrl,
+    }),
+  });
+  try {
+    await manager.prepareSessionTrack(remoteTrack, 41);
+
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(manager.getSnapshot().modality, 'LICENSED STREAM');
+    assert.equal(manager.getSnapshot().currentTime, 41);
+    assert.equal(manager.getAudioElement().src, resolvedUrl);
+    assert.deepEqual(manager.getAudioElement().loadedSources, [resolvedUrl]);
+    assert.deepEqual(manager.getAudioElement().playedSources, []);
+  } finally {
+    manager.dispose();
+    await delay(300);
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('session restoration cues YouTube Embed without autoplay and preserves its position', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('Embed session preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('abcdefghijk');
+  const loads = [];
+  const plays = [];
+  const seeks = [];
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      available: true,
+      modality: 'YOUTUBE EMBED',
+      embedVideoId: target.externalId,
+    }),
+  });
+  manager.setYouTubeEmbedAdapter({
+    loadTrack: async (target, autoplay, startSeconds) => { loads.push({ target, autoplay, startSeconds }); return true; },
+    play: () => plays.push(true),
+    pause() {},
+    seek: (seconds) => seeks.push(seconds),
+    stop() {},
+    setVolume() {},
+  });
+  try {
+    await manager.prepareSessionTrack(remoteTrack, 57);
+
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(manager.getSnapshot().modality, 'YOUTUBE EMBED');
+    assert.equal(manager.getSnapshot().sourceUrl, 'https://www.youtube-nocookie.com/embed/abcdefghijk');
+    assert.equal(manager.getSnapshot().currentTime, 57);
+    assert.deepEqual(loads.map(({ autoplay }) => autoplay), [false]);
+    assert.deepEqual(loads.map(({ startSeconds }) => startSeconds), [57]);
+    assert.deepEqual(plays, []);
+    assert.deepEqual(seeks, []);
+    assert.deepEqual(manager.getAudioElement().playedSources, []);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('session restoration does not load a URL when resolution is unavailable, null, or fails', async (t) => {
+  for (const outcome of ['unavailable', 'null', 'error']) {
+    await t.test(outcome, async () => {
+      const browser = installBrowserMocks(async () => {
+        throw new Error('session restoration must not fetch audio');
+      });
+      const previousAudio = globalThis.Audio;
+      globalThis.Audio = FakeAudio;
+      const remoteTrack = {
+        ...track(`session-${outcome}`),
+        streamUrl: `https://untrusted.example/${outcome}`,
+      };
+      const manager = new PlaybackManager({
+        resolveRemotePlayback: async () => {
+          if (outcome === 'null') return null;
+          if (outcome === 'error') throw new Error('resolver failed');
+          return {
+            provider: remoteTrack.provider,
+            externalId: remoteTrack.externalId,
+            available: false,
+            modality: 'UNAVAILABLE',
+            streamUrl: 'https://untrusted.example/resolution-payload',
+            reason: 'Fonte indisponível',
+          };
+        },
+      });
+      try {
+        await manager.prepareSessionTrack(remoteTrack, 18);
+
+        assert.equal(manager.getAudioElement().src, '');
+        assert.equal(manager.getAudioElement().playedSources.includes(remoteTrack.streamUrl), false);
+        assert.equal(manager.getSnapshot().state, outcome === 'error' ? 'error' : 'unavailable');
+        assert.notEqual(manager.getSnapshot().modality, 'LICENSED STREAM');
+      } finally {
+        manager.dispose();
+        globalThis.Audio = previousAudio;
+        browser.restore();
+      }
+    });
+  }
+});
+
+test('session restoration without a resolver rejects internal and external stream URLs', async (t) => {
+  for (const [label, streamUrl] of [
+    ['internal catalog URL', 'https://api.listen.test/api/catalog/stream/abcdefghijk'],
+    ['external URL', 'https://untrusted.example/audio.mp3'],
+  ]) {
+    await t.test(label, async () => {
+      const browser = installBrowserMocks(async () => {
+        throw new Error('unresolved session source must not fetch');
+      });
+      const previousAudio = globalThis.Audio;
+      globalThis.Audio = FakeAudio;
+      const manager = new PlaybackManager();
+      try {
+        await manager.prepareSessionTrack({ ...track('abcdefghijk'), streamUrl });
+
+        assert.equal(manager.getAudioElement().src, '');
+        assert.deepEqual(manager.getAudioElement().playedSources, []);
+        assert.equal(manager.getSnapshot().state, 'unavailable');
+        assert.equal(manager.getSnapshot().modality, 'UNAVAILABLE');
+      } finally {
+        manager.dispose();
+        globalThis.Audio = previousAudio;
+        browser.restore();
+      }
+    });
+  }
+});
+
+test('late session resolution cannot replace a newer prepared session', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('session source preparation must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('session-stale-first');
+  const nextTrack = track('session-stale-next');
+  const firstResolution = deferred();
+  const firstStarted = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: (target) => {
+      if (target.externalId === firstTrack.externalId) {
+        firstStarted.resolve();
+        return firstResolution.promise;
+      }
+      return Promise.resolve({
+        provider: target.provider,
+        externalId: target.externalId,
+        available: true,
+        modality: 'LICENSED STREAM',
+        streamUrl: 'https://licensed.listen.test/new-session',
+      });
+    },
+  });
+  try {
+    const firstPreparing = manager.prepareSessionTrack(firstTrack, 12);
+    await firstStarted.promise;
+    await manager.prepareSessionTrack(nextTrack, 34);
+    firstResolution.resolve({
+      provider: firstTrack.provider,
+      externalId: firstTrack.externalId,
+      available: true,
+      modality: 'LICENSED STREAM',
+      streamUrl: 'https://licensed.listen.test/stale-session',
+    });
+    await firstPreparing;
+
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'paused');
+    assert.equal(manager.getSnapshot().currentTime, 34);
+    assert.equal(manager.getAudioElement().src, 'https://licensed.listen.test/new-session');
+    assert.equal(manager.getAudioElement().loadedSources.includes('https://licensed.listen.test/stale-session'), false);
+  } finally {
+    firstResolution.resolve(null);
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('playTrack without a resolver rejects internal and external URLs while local files still play', async (t) => {
+  for (const [label, streamUrl] of [
+    ['internal catalog URL', 'https://api.listen.test/api/catalog/stream/abcdefghijk'],
+    ['external URL', 'https://untrusted.example/audio.mp3'],
+  ]) {
+    await t.test(label, async () => {
+      const browser = installBrowserMocks(async () => {
+        throw new Error('unresolved remote playback must not fetch audio');
+      });
+      const previousAudio = globalThis.Audio;
+      globalThis.Audio = FakeAudio;
+      const manager = new PlaybackManager();
+      try {
+        await manager.playTrack({ ...track('abcdefghijk'), streamUrl });
+
+        assert.equal(manager.getSnapshot().state, 'unavailable');
+        assert.equal(manager.getSnapshot().modality, 'UNAVAILABLE');
+        assert.equal(manager.getAudioElement().src, '');
+        assert.deepEqual(manager.getAudioElement().playedSources, []);
+      } finally {
+        manager.dispose();
+        globalThis.Audio = previousAudio;
+        browser.restore();
+      }
+    });
+  }
+
+  await t.test('local blob remains playable', async () => {
+    const browser = installBrowserMocks(async () => {
+      throw new Error('local playback must not fetch');
+    });
+    const previousAudio = globalThis.Audio;
+    globalThis.Audio = FakeAudio;
+    const manager = new PlaybackManager();
+    try {
+      await manager.playTrack({ ...track('local-without-resolver'), isLocal: true, streamUrl: 'blob:local-track' });
+
+      assert.equal(manager.getSnapshot().state, 'playing');
+      assert.equal(manager.getSnapshot().modality, 'LOCAL');
+      assert.deepEqual(manager.getAudioElement().playedSources, ['blob:local-track']);
+    } finally {
+      manager.dispose();
+      await delay(300);
+      globalThis.Audio = previousAudio;
+      browser.restore();
+    }
+  });
+});
+
+test('playTrack with UNAVAILABLE resolution does not fall back to the track URL', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('unavailable resolution must not fetch audio');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('unavailable-with-url');
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      available: false,
+      modality: 'UNAVAILABLE',
+      reason: 'Fonte indisponível',
+    }),
+  });
+  try {
+    await manager.playTrack(remoteTrack);
+
+    assert.equal(manager.getSnapshot().state, 'unavailable');
+    assert.equal(manager.getAudioElement().src, '');
+    assert.deepEqual(manager.getAudioElement().playedSources, []);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('checkAvailability requires remote confirmation instead of trusting streamUrl', async (t) => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('availability checks must not fetch track.streamUrl');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  try {
+    const remoteTrack = track('availability-no-resolver');
+    const managerWithoutResolver = new PlaybackManager();
+    const unavailable = await managerWithoutResolver.checkAvailability(remoteTrack);
+    assert.equal(unavailable.available, false);
+    assert.equal(unavailable.modality, 'UNAVAILABLE');
+
+    const apiUnavailable = new PlaybackManager({
+      checkRemoteAvailability: async (target) => ({
+        provider: target.provider,
+        externalId: target.externalId,
+        available: false,
+        modality: 'UNAVAILABLE',
+        reason: 'A API recusou a fonte',
+      }),
+    });
+    const apiResult = await apiUnavailable.checkAvailability(remoteTrack);
+    assert.equal(apiResult.available, false);
+    assert.equal(apiResult.modality, 'UNAVAILABLE');
+    assert.equal(apiResult.reason, 'A API recusou a fonte');
+
+    for (const modality of ['LICENSED STREAM', 'YOUTUBE EMBED', 'UNAVAILABLE']) {
+      const manager = new PlaybackManager({
+        checkRemoteAvailability: async (target) => ({
+          provider: target.provider,
+          externalId: target.externalId,
+          available: modality !== 'UNAVAILABLE',
+          modality,
+        }),
+      });
+      const result = await manager.checkAvailability(remoteTrack);
+      assert.equal(result.modality, modality);
+      assert.equal(result.available, modality !== 'UNAVAILABLE');
+      manager.dispose();
+    }
+    managerWithoutResolver.dispose();
+    apiUnavailable.dispose();
+  } finally {
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('licensed stream retry reports the missing authorized renewal path without replaying a stale URL', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = {
+    ...track('manual-refresh'),
+    streamUrl: 'https://cdn.listen.test/stale-track-url',
+  };
+  const resolverCalls = [];
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target, signal) => {
+      resolverCalls.push({ target, signal });
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: resolverCalls.length === 1
+          ? 'https://cdn.listen.test/initial-resolved-url'
+          : 'https://cdn.listen.test/should-not-be-used',
+      };
+    },
+  });
+  const audio = manager.getAudioElement();
+  try {
+    await manager.playTrack(remoteTrack);
+    audio.currentTime = 37;
+    audio.error = { code: 2 };
+    await manager.togglePlayPause();
+
+    assert.equal(resolverCalls.length, 1);
+    assert.equal(resolverCalls[0].signal.aborted, false);
+    assert.deepEqual(audio.playedSources, ['https://cdn.listen.test/initial-resolved-url']);
+    assert.equal(audio.playedSources.includes(remoteTrack.streamUrl), false);
+    assert.equal(audio.src, 'https://cdn.listen.test/initial-resolved-url');
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /mecanismo autorizado para renovar/i);
+    assert.equal(manager.getSnapshot().currentTime, 37);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('playback resolver cache reuses the resolution without changing the source URL contract', async () => {
+  listenApi.clearApiCache();
+  const requests = [];
+  const browser = installBrowserMocks(async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return Response.json({
+      provider: 'youtube',
+      externalId: 'resolver-force-refresh',
+      available: true,
+      modality: 'LICENSED STREAM',
+      streamUrl: `https://cdn.listen.test/resolved-${requests.length}`,
+      expiresAtUtc: null,
+    });
+  });
+  const remoteTrack = {
+    ...track('resolver-force-refresh'),
+    streamUrl: 'https://cdn.listen.test/stale-input-url',
+  };
+  try {
+    const initial = await listenApi.resolveTrackPlayback(remoteTrack);
+    const cached = await listenApi.resolveTrackPlayback(remoteTrack);
+
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].streamUrl, remoteTrack.streamUrl);
+    assert.equal(initial.streamUrl, 'https://cdn.listen.test/resolved-1');
+    assert.equal(cached.streamUrl, 'https://cdn.listen.test/resolved-1');
+  } finally {
+    listenApi.clearApiCache();
+    browser.restore();
+  }
+});
+
+test('expired playback resolution is not returned from the resolver cache', async () => {
+  listenApi.clearApiCache();
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  let requests = 0;
+  const browser = installBrowserMocks(async () => {
+    requests += 1;
+    return Response.json(requests === 1
+      ? {
+          provider: 'youtube',
+          externalId: 'expires-in-cache',
+          available: true,
+          modality: 'LICENSED STREAM',
+          streamUrl: 'https://cdn.listen.test/expired',
+          expiresAtUtc: new Date(now + 1000).toISOString(),
+        }
+      : {
+          provider: 'youtube',
+          externalId: 'expires-in-cache',
+          available: true,
+          modality: 'LICENSED STREAM',
+          streamUrl: 'https://cdn.listen.test/refreshed-after-expiry',
+          expiresAtUtc: new Date(now + 60_000).toISOString(),
+        });
+  });
+  const remoteTrack = track('expires-in-cache');
+  try {
+    const initial = await listenApi.resolveTrackPlayback(remoteTrack);
+    now += 1500;
+    const refreshed = await listenApi.resolveTrackPlayback(remoteTrack);
+
+    assert.equal(initial.streamUrl, 'https://cdn.listen.test/expired');
+    assert.equal(requests, 2);
+    assert.equal(refreshed.streamUrl, 'https://cdn.listen.test/refreshed-after-expiry');
+  } finally {
+    Date.now = realNow;
+    listenApi.clearApiCache();
+    browser.restore();
+  }
+});
+
+test('licensed-stream retry does not change modality to YouTube Embed or resolve again', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('abcdefghijk');
+  const loadedTracks = [];
+  const embedAdapter = {
+    loadTrack: async (target) => { loadedTracks.push(target); return true; },
+    play() {}, pause() {}, seek() {}, stop() {}, setVolume() {},
+  };
+  let resolverCalls = 0;
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      resolverCalls += 1;
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: 'https://cdn.listen.test/first-attempt',
+      };
+    },
+  });
+  manager.setYouTubeEmbedAdapter(embedAdapter);
+  try {
+    await manager.playTrack(remoteTrack);
+    manager.getAudioElement().error = { code: 2 };
+    await manager.togglePlayPause();
+
+    assert.equal(resolverCalls, 1);
+    assert.equal(manager.getSnapshot().modality, 'LICENSED STREAM');
+    assert.match(manager.getSnapshot().errorMessage, /mecanismo autorizado para renovar/i);
+    assert.deepEqual(loadedTracks, []);
+    assert.equal(manager.getAudioElement().playedSources.length, 1);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('YouTube Embed retry stays on the embed adapter without resolving an audio stream', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('Embed playback should not fetch an audio stream');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('abcdefghijk');
+  let resolverCalls = 0;
+  let embedPlayCalls = 0;
+  let manager;
+  const embedAdapter = {
+    loadTrack: async () => true,
+    play: async () => {
+      embedPlayCalls += 1;
+      manager.notifyEmbedPlay(remoteTrack);
+    },
+    pause() {}, seek() {}, stop() {}, setVolume() {},
+  };
+  manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      resolverCalls += 1;
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'YOUTUBE EMBED',
+        embedVideoId: target.externalId,
+      };
+    },
+  });
+  manager.setYouTubeEmbedAdapter(embedAdapter);
+  try {
+    await manager.playTrack(remoteTrack);
+    manager.notifyEmbedFailure('Embed playback failed', remoteTrack, 'error');
+    await manager.togglePlayPause();
+
+    assert.equal(resolverCalls, 1);
+    assert.equal(embedPlayCalls, 1);
+    assert.equal(manager.getSnapshot().modality, 'YOUTUBE EMBED');
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.deepEqual(manager.getAudioElement().playedSources, []);
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a delayed toggle play rejection cannot mark a newer track as failed', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const firstTrack = track('toggle-race-first');
+  const nextTrack = track('toggle-race-next');
+  const playStarted = deferred();
+  const delayedPlay = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => ({
+      provider: target.provider,
+      externalId: target.externalId,
+      modality: 'LICENSED STREAM',
+      streamUrl: `https://cdn.listen.test/${target.externalId}`,
+    }),
+  });
+  const audio = manager.getAudioElement();
+  let togglePlayCalls = 0;
+  try {
+    await manager.playTrack(firstTrack);
+    await manager.togglePlayPause();
+    audio.playHandler = (target) => {
+      togglePlayCalls += 1;
+      if (togglePlayCalls === 1) {
+        playStarted.resolve();
+        return delayedPlay.promise;
+      }
+      target.dispatch('play');
+      return Promise.resolve();
+    };
+    const toggling = manager.togglePlayPause();
+    await playStarted.promise;
+
+    await manager.playTrack(nextTrack);
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'playing');
+
+    delayedPlay.reject(new Error('late aborted play'));
+    await toggling;
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getSnapshot().state, 'playing');
+    assert.equal(manager.getSnapshot().errorMessage, null);
+  } finally {
+    delayedPlay.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('a licensed stream manual retry does not start a stale resolver operation', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const retriedTrack = track('pending-manual-retry');
+  const nextTrack = track('selected-after-renewal-rejection');
+  let resolverCalls = 0;
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: (target) => {
+      resolverCalls += 1;
+      return Promise.resolve({
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}`,
+      });
+    },
+  });
+  try {
+    await manager.playTrack(retriedTrack);
+    manager.getAudioElement().error = { code: 2 };
+    await manager.togglePlayPause();
+    assert.equal(resolverCalls, 1);
+
+    await manager.playTrack(nextTrack);
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getAudioElement().src, `https://cdn.listen.test/${nextTrack.externalId}`);
+    assert.equal(manager.getSnapshot().state, 'playing');
+
+    assert.equal(manager.getSnapshot().track.externalId, nextTrack.externalId);
+    assert.equal(manager.getAudioElement().src, `https://cdn.listen.test/${nextTrack.externalId}`);
+    assert.equal(manager.getSnapshot().state, 'playing');
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('licensed stream playback failure does not automatically re-resolve an expired URL', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('retry-does-not-loop');
+  let resolverCalls = 0;
+  let playCalls = 0;
+  const firstPlay = deferred();
+  const firstPlayStarted = deferred();
+  const failureReported = deferred();
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      resolverCalls += 1;
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}?attempt=${resolverCalls}`,
+      };
+    },
+  });
+  manager.subscribe((snapshot) => { if (snapshot.state === 'error') failureReported.resolve(); });
+  const audio = manager.getAudioElement();
+  audio.playHandler = () => {
+    playCalls += 1;
+    if (playCalls === 1) {
+      firstPlayStarted.resolve();
+      return firstPlay.promise;
+    }
+    return Promise.reject(new Error('second stream failed'));
+  };
+  try {
+    const initial = manager.playTrack(remoteTrack);
+    await firstPlayStarted.promise;
+    firstPlay.reject(new Error('first stream failed'));
+    await initial;
+    await failureReported.promise;
+
+    assert.equal(resolverCalls, 1);
+    assert.equal(playCalls, 1);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /mecanismo autorizado para renovar/i);
+  } finally {
+    firstPlay.resolve();
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('normal play and pause continue to use the loaded source without re-resolving', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('normal-toggle');
+  let resolverCalls = 0;
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      resolverCalls += 1;
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}`,
+      };
+    },
+  });
+  try {
+    await manager.playTrack(remoteTrack);
+    const audio = manager.getAudioElement();
+    await manager.togglePlayPause();
+    assert.equal(manager.getSnapshot().state, 'paused');
+    await manager.togglePlayPause();
+
+    assert.equal(resolverCalls, 1);
+    assert.equal(audio.src, `https://cdn.listen.test/${remoteTrack.externalId}`);
+    assert.equal(manager.getSnapshot().state, 'playing');
+  } finally {
+    manager.dispose();
+    globalThis.Audio = previousAudio;
+    browser.restore();
+  }
+});
+
+test('audio error event and play rejection report one renewal failure without re-resolution', async () => {
+  const browser = installBrowserMocks(async () => {
+    throw new Error('playback should not fetch audio directly');
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = FakeAudio;
+  const remoteTrack = track('automatic-retry-once');
+  const firstPlay = deferred();
+  const initialPlayStarted = deferred();
+  let resolverCalls = 0;
+  let playCalls = 0;
+  const manager = new PlaybackManager({
+    resolveRemotePlayback: async (target) => {
+      resolverCalls += 1;
+      return {
+        provider: target.provider,
+        externalId: target.externalId,
+        modality: 'LICENSED STREAM',
+        streamUrl: `https://cdn.listen.test/${target.externalId}?attempt=${resolverCalls}`,
+      };
+    },
+  });
+  const audio = manager.getAudioElement();
+  audio.playHandler = () => {
+    playCalls += 1;
+    if (playCalls === 1) {
+      initialPlayStarted.resolve();
+      return firstPlay.promise;
+    }
+    throw new Error('audio start rejected');
+  };
+  try {
+    const initial = manager.playTrack(remoteTrack);
+    await initialPlayStarted.promise;
+    audio.error = { code: 2 };
+    audio.dispatch('error');
+    assert.equal(resolverCalls, 1);
+
+    firstPlay.reject(new Error('stream failed'));
+    await initial;
+    assert.equal(resolverCalls, 1);
+    assert.equal(playCalls, 1);
+    assert.equal(manager.getSnapshot().state, 'error');
+    assert.match(manager.getSnapshot().errorMessage, /mecanismo autorizado para renovar/i);
+  } finally {
+    firstPlay.resolve();
     manager.dispose();
     globalThis.Audio = previousAudio;
     browser.restore();

@@ -5,6 +5,26 @@ const YT_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 const YT_IFRAME_SCRIPT_ID = 'listen-youtube-iframe-api';
 const YT_HOST_CONTAINER_ID = 'listen-youtube-embed-host';
 const STOP_CONFIRMATION_TIMEOUT_MS = 5000;
+const VIDEO_CUE_TIMEOUT_MS = 10000;
+const SEEK_CONFIRMATION_TIMEOUT_MS = 5000;
+const SEEK_CONFIRMATION_TOLERANCE_SECONDS = 2.5;
+const SEEK_POLL_INTERVAL_MS = 100;
+const PLAY_START_TIMEOUT_MS = 20000;
+const PLAY_BUFFERING_MAX_MS = 60000;
+
+class YouTubeOperationCancelledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'YouTubeOperationCancelledError';
+  }
+}
+
+class YouTubeAutoplayBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'YouTubeAutoplayBlockedError';
+  }
+}
 
 interface YTPlayerInstance {
   loadVideoById: (
@@ -46,12 +66,42 @@ interface YTPlayerEvent {
   data: number;
 }
 
+interface YTAutoplayBlockedEvent {
+  target: YTPlayerInstance;
+}
+
 interface YTStopWaiter {
   player: YTPlayerInstance;
   videoId: string;
   resolve: () => void;
   reject: (error: Error) => void;
   timeoutId: number;
+}
+
+interface YTVideoCueWaiter {
+  player: YTPlayerInstance;
+  track: CatalogTrack;
+  videoId: string;
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timeoutId: number;
+}
+
+interface YTPlayWaiter {
+  player: YTPlayerInstance;
+  track: CatalogTrack;
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timeoutId: number;
+  startedAt: number;
+  promise: Promise<void>;
+}
+
+interface YTCuedSeekOperation {
+  player: YTPlayerInstance;
+  track: CatalogTrack;
+  desiredSeconds: number;
+  promise: Promise<void>;
 }
 
 interface YTPlayerOptions {
@@ -64,6 +114,7 @@ interface YTPlayerOptions {
     onReady?: (event: YTPlayerEvent) => void;
     onStateChange?: (event: YTPlayerEvent) => void;
     onError?: (event: YTPlayerEvent) => void;
+    onAutoplayBlocked?: (event: YTAutoplayBlockedEvent) => void;
   };
 }
 
@@ -241,6 +292,9 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
   private tickTimer: number | null = null;
   private endedEmittedForTrack = false;
   private stopWaiter: YTStopWaiter | null = null;
+  private videoCueWaiter: YTVideoCueWaiter | null = null;
+  private playWaiter: YTPlayWaiter | null = null;
+  private cuedSeekOperation: YTCuedSeekOperation | null = null;
   private pendingStop: Promise<void> | null = null;
   private playerGeneration = 0;
   private quarantineError: string | null = null;
@@ -369,6 +423,9 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
             },
             onError: (event) => {
               const message = describeYouTubeError(event.data);
+              if (this.videoCueWaiter?.player === event.target) {
+                this.cancelVideoCueWaiter(message);
+              }
               if (!this.isCurrentPlayerEvent(event)) {
                 if (!settled) {
                   window.clearTimeout(timeoutId);
@@ -377,6 +434,10 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
                   reject(new Error(message));
                 }
                 return;
+              }
+              const playWaiter = this.playWaiter;
+              if (playWaiter?.player === event.target && playWaiter.track === this.activeTrack) {
+                this.finishPlayWaiter(playWaiter, new Error(message));
               }
               window.clearTimeout(timeoutId);
               this.stopProgressLoop();
@@ -395,6 +456,7 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
                 this.callbacks.onError?.(message, this.activeTrack);
               }
             },
+            onAutoplayBlocked: (event) => this.handleAutoplayBlocked(event),
           },
         });
 
@@ -529,7 +591,189 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
       return;
     }
 
+    const playWaiter = this.playWaiter;
+    if (playWaiter?.player === event.target && playWaiter.track === this.activeTrack) {
+      if (event.data === playerStates.PLAYING) this.finishPlayWaiter(playWaiter);
+      // The bounded deadline is extended while the player reports buffering.
+    }
+
+    const cueWaiter = this.videoCueWaiter;
+    if (
+      cueWaiter &&
+      cueWaiter.player === event.target &&
+      cueWaiter.track === this.activeTrack &&
+      event.data === playerStates.CUED &&
+      this.getPlayerVideoId(event.target) === cueWaiter.videoId
+    ) {
+      this.finishVideoCueWaiter(cueWaiter);
+    }
+
     this.handleStateChange(event.data, playerStates);
+  }
+
+  private finishPlayWaiter(waiter: YTPlayWaiter, error?: Error): void {
+    if (this.playWaiter !== waiter) return;
+    window.clearTimeout(waiter.timeoutId);
+    this.playWaiter = null;
+    if (error) waiter.reject(error);
+    else waiter.resolve();
+  }
+
+  private handleAutoplayBlocked(event: YTAutoplayBlockedEvent): void {
+    if (event.target !== this.player || !this.activeTrack) return;
+    const message = 'O navegador bloqueou o início da reprodução do YouTube.';
+    const waiter = this.playWaiter;
+    if (waiter?.player === event.target && waiter.track === this.activeTrack) {
+      this.finishPlayWaiter(waiter, new YouTubeAutoplayBlockedError(message));
+      return;
+    }
+    this.callbacks.onError?.(message, this.activeTrack);
+  }
+
+  private waitForPlaybackStart(
+    player: YTPlayerInstance,
+    track: CatalogTrack,
+  ): Promise<void> {
+    if (this.playWaiter?.player === player && this.playWaiter.track === track) {
+      return this.playWaiter.promise;
+    }
+    if (this.playWaiter) {
+      this.finishPlayWaiter(this.playWaiter, new YouTubeOperationCancelledError('A retomada foi substituída.'));
+    }
+    let waiter!: YTPlayWaiter;
+    const promise = new Promise<void>((resolve, reject) => {
+      waiter = {
+        player,
+        track,
+        resolve,
+        reject,
+        timeoutId: 0,
+        startedAt: Date.now(),
+        promise: Promise.resolve(),
+      };
+      const armTimeout = (delay: number) => {
+        waiter.timeoutId = window.setTimeout(() => {
+          if (this.playWaiter !== waiter) return;
+          let state: number | null = null;
+          try { state = player.getPlayerState(); } catch { /* player may be detached */ }
+          const bufferedLongEnough = Date.now() - waiter.startedAt >= PLAY_BUFFERING_MAX_MS;
+          if (state === window.YT?.PlayerState.BUFFERING && !bufferedLongEnough) {
+            armTimeout(Math.min(10000, PLAY_BUFFERING_MAX_MS - (Date.now() - waiter.startedAt)));
+            return;
+          }
+          this.finishPlayWaiter(waiter, new Error(
+            'Tempo esgotado aguardando o início da reprodução do YouTube.',
+          ));
+        }, delay);
+      };
+      this.playWaiter = waiter;
+      armTimeout(PLAY_START_TIMEOUT_MS);
+    });
+    waiter.promise = promise;
+    return promise;
+  }
+
+  private finishVideoCueWaiter(waiter: YTVideoCueWaiter): void {
+    if (this.videoCueWaiter !== waiter) return;
+    window.clearTimeout(waiter.timeoutId);
+    this.videoCueWaiter = null;
+    waiter.resolve();
+  }
+
+  private cancelVideoCueWaiter(message: string): void {
+    const waiter = this.videoCueWaiter;
+    if (!waiter) return;
+    window.clearTimeout(waiter.timeoutId);
+    this.videoCueWaiter = null;
+    waiter.reject(new YouTubeOperationCancelledError(message));
+  }
+
+  private waitForVideoCue(
+    player: YTPlayerInstance,
+    track: CatalogTrack,
+    videoId: string,
+  ): Promise<void> {
+    this.cancelVideoCueWaiter('A preparação do vídeo foi substituída por outra faixa.');
+    return new Promise<void>((resolve, reject) => {
+      const waiter: YTVideoCueWaiter = {
+        player,
+        track,
+        videoId,
+        resolve,
+        reject,
+        timeoutId: window.setTimeout(() => {
+          if (this.videoCueWaiter !== waiter) return;
+          this.videoCueWaiter = null;
+          reject(new Error('Tempo esgotado aguardando a preparação do vídeo do YouTube.'));
+        }, VIDEO_CUE_TIMEOUT_MS),
+      };
+      this.videoCueWaiter = waiter;
+    });
+  }
+
+  private async cueVideoAtPosition(
+    player: YTPlayerInstance,
+    track: CatalogTrack,
+    videoId: string,
+    startSeconds: number,
+  ): Promise<void> {
+    const cueReady = this.waitForVideoCue(player, track, videoId);
+    try {
+      player.cueVideoById({
+        videoId,
+        startSeconds: Number.isFinite(startSeconds) ? Math.max(0, startSeconds) : 0,
+      });
+    } catch (error) {
+      this.cancelVideoCueWaiter('A preparação do vídeo falhou antes do estado CUED.');
+      await cueReady.catch(() => undefined);
+      throw error;
+    }
+    await cueReady;
+    if (
+      this.activeTrack !== track ||
+      this.player !== player ||
+      this.getPlayerVideoId(player) !== videoId
+    ) {
+      throw new Error('A preparação do vídeo foi substituída por outra faixa.');
+    }
+  }
+
+  private requestCuedSeek(
+    player: YTPlayerInstance,
+    track: CatalogTrack,
+    videoId: string,
+    seconds: number,
+  ): Promise<void> {
+    const current = this.cuedSeekOperation;
+    if (current?.player === player && current.track === track) {
+      current.desiredSeconds = seconds;
+      return current.promise;
+    }
+
+    const operation: YTCuedSeekOperation = {
+      player,
+      track,
+      desiredSeconds: seconds,
+      promise: Promise.resolve(),
+    };
+    operation.promise = (async () => {
+      try {
+        let appliedSeconds = Number.NaN;
+        do {
+          appliedSeconds = operation.desiredSeconds;
+          await this.cueVideoAtPosition(player, track, videoId, appliedSeconds);
+        } while (
+          this.cuedSeekOperation === operation &&
+          operation.desiredSeconds !== appliedSeconds
+        );
+      } catch (error) {
+        if (!(error instanceof YouTubeOperationCancelledError)) throw error;
+      } finally {
+        if (this.cuedSeekOperation === operation) this.cuedSeekOperation = null;
+      }
+    })();
+    this.cuedSeekOperation = operation;
+    return operation.promise;
   }
 
   private confirmStopIfObserved(waiter: YTStopWaiter, eventState: number): void {
@@ -557,7 +801,11 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     waiter.resolve();
   }
 
-  public async loadTrack(track: CatalogTrack, autoplay: boolean): Promise<boolean> {
+  public async loadTrack(
+    track: CatalogTrack,
+    autoplay: boolean,
+    startSeconds = 0,
+  ): Promise<boolean> {
     if (this.disposed) {
       this.callbacks.onUnavailable?.(
         'O adapter do player do YouTube já foi descartado.',
@@ -594,6 +842,9 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
 
     this.activeTrack = track;
     this.endedEmittedForTrack = false;
+    if (this.videoCueWaiter?.track !== track) {
+      this.cancelVideoCueWaiter('A preparação do vídeo foi substituída por outra faixa.');
+    }
 
     try {
       const player = await this.ensurePlayer(videoId);
@@ -602,14 +853,35 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
       }
 
       if (autoplay) {
-        player.loadVideoById({ videoId, startSeconds: 0 });
+        const started = this.waitForPlaybackStart(player, track);
+        try {
+          player.loadVideoById({ videoId, startSeconds: 0 });
+        } catch (error) {
+          const waiter = this.playWaiter;
+          if (waiter?.player === player && waiter.track === track) {
+            this.finishPlayWaiter(
+              waiter,
+              error instanceof Error ? error : new Error('Falha ao iniciar o vídeo do YouTube.'),
+            );
+          }
+        }
+        await started;
       } else {
-        player.cueVideoById({ videoId, startSeconds: 0 });
+      // CUED confirms preparation; getCurrentTime is not treated as a seek acknowledgement.
+        await this.cueVideoAtPosition(player, track, videoId, startSeconds);
       }
 
       this.applyVolumeInternal(player);
       return true;
     } catch (err) {
+      if (this.activeTrack !== track || this.disposed) return false;
+      if (err instanceof YouTubeOperationCancelledError) return false;
+      if (
+        err instanceof YouTubeAutoplayBlockedError ||
+        (err instanceof Error && err.message.includes('Tempo esgotado aguardando o início da reprodução'))
+      ) {
+        throw err;
+      }
       const msg =
         err instanceof Error && err.message
           ? err.message
@@ -619,15 +891,33 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     }
   }
 
-  public async play(): Promise<void> {
-    if (!this.player || !this.isReady) {
-      if (this.activeTrack) {
-        await this.loadTrack(this.activeTrack, true);
-      }
-      return;
+  public async play(): Promise<boolean> {
+    if (this.disposed || this.quarantineError || !this.activeTrack) {
+      return false;
     }
+    if (!this.player || !this.isReady) {
+      return this.loadTrack(this.activeTrack, true);
+    }
+    const player = this.player;
+    const track = this.activeTrack;
+    if (player.getPlayerState() === window.YT?.PlayerState.PLAYING) return true;
+    if (this.playWaiter?.player === player && this.playWaiter.track === track) {
+      await this.playWaiter.promise;
+      return this.player === player && this.activeTrack === track;
+    }
+    const started = this.waitForPlaybackStart(player, track);
     this.applyVolumeInternal(this.player);
-    this.player.playVideo();
+    try {
+      player.playVideo();
+    } catch (error) {
+      const waiter = this.playWaiter;
+      if (waiter?.player === player && waiter.track === track) {
+        this.finishPlayWaiter(waiter, error instanceof Error ? error : new Error('Falha ao iniciar o YouTube.'));
+      }
+    }
+    await started;
+    if (this.player !== player || this.activeTrack !== track) return false;
+    return true;
   }
 
   public async pause(): Promise<void> {
@@ -636,17 +926,79 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     this.player.pauseVideo();
   }
 
-  public async seek(seconds: number): Promise<void> {
+  public async seek(seconds: number, expectedTrack?: CatalogTrack): Promise<void> {
     if (!this.player || !this.isReady || !Number.isFinite(seconds) || seconds < 0) {
+      throw new Error('O player do YouTube não está pronto para restaurar a posição.');
+    }
+    const player = this.player;
+    const track = expectedTrack ?? this.activeTrack;
+    if (!track || this.activeTrack !== track) {
+      throw new Error('A faixa mudou antes da restauração da posição.');
+    }
+    const expectedVideoId = extractYouTubeVideoId(track);
+    if (!expectedVideoId || this.getPlayerVideoId(player) !== expectedVideoId) {
+      throw new Error('O vídeo ativo não corresponde à faixa solicitada para a busca.');
+    }
+
+    const playerState = player.getPlayerState();
+    if (playerState === window.YT?.PlayerState.CUED) {
+      try {
+        await this.requestCuedSeek(player, track, expectedVideoId, seconds);
+      } catch (error) {
+        if (error instanceof YouTubeOperationCancelledError) return;
+        throw error;
+      }
       return;
     }
-    this.player.seekTo(seconds, true);
+
+    player.seekTo(seconds, true);
+    await new Promise<void>((resolve, reject) => {
+      const startedAt = Date.now();
+      let pollTimer: number | null = null;
+      const finish = (error?: Error) => {
+        if (pollTimer !== null) window.clearInterval(pollTimer);
+        window.clearTimeout(timeoutId);
+        if (error) reject(error);
+        else resolve();
+      };
+      const checkPosition = () => {
+        if (this.player !== player || this.activeTrack !== track) {
+          finish(new Error('A restauração da posição foi cancelada porque a faixa mudou.'));
+          return;
+        }
+        let currentTime: number;
+        try {
+          currentTime = Number(player.getCurrentTime());
+        } catch {
+          currentTime = Number.NaN;
+        }
+        if (
+          Number.isFinite(currentTime) &&
+          Math.abs(currentTime - seconds) <= SEEK_CONFIRMATION_TOLERANCE_SECONDS
+        ) {
+          finish();
+          return;
+        }
+        if (Date.now() - startedAt >= SEEK_CONFIRMATION_TIMEOUT_MS) {
+          finish(new Error('Tempo esgotado aguardando a posição restaurada do YouTube.'));
+        }
+      };
+      const timeoutId = window.setTimeout(() => {
+        finish(new Error('Tempo esgotado aguardando a posição restaurada do YouTube.'));
+      }, SEEK_CONFIRMATION_TIMEOUT_MS);
+      pollTimer = window.setInterval(checkPosition, SEEK_POLL_INTERVAL_MS);
+      checkPosition();
+    });
   }
 
   public stop(): Promise<void> {
     if (this.pendingStop) return this.pendingStop;
 
     this.stopProgressLoop();
+    this.cancelVideoCueWaiter('A preparação do vídeo foi cancelada pela parada do player.');
+    if (this.playWaiter) {
+      this.finishPlayWaiter(this.playWaiter, new YouTubeOperationCancelledError('A retomada foi cancelada pela parada do player.'));
+    }
     const stoppingTrack = this.activeTrack;
     this.activeTrack = null;
     this.endedEmittedForTrack = false;
@@ -701,7 +1053,16 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
       } catch (error) {
         window.clearTimeout(waiter.timeoutId);
         this.stopWaiter = null;
-        reject(error instanceof Error ? error : new Error('Falha ao parar o player do YouTube.'));
+        const stopError = error instanceof Error ? error : new Error('Falha ao parar o player do YouTube.');
+        const destroyError = this.invalidatePlayerAfterStopTimeout(player);
+        reject(
+          destroyError
+            ? new Error(
+                `Falha ao parar o player do YouTube (${stopError.message}); a instância foi invalidada, mas não pôde ser destruída e novas faixas foram bloqueadas.`,
+                { cause: destroyError },
+              )
+            : new Error(`Falha ao parar o player do YouTube (${stopError.message}); a instância foi invalidada.`),
+        );
       }
     });
   }
@@ -745,6 +1106,10 @@ export class ListenYouTubeEmbedAdapter implements YouTubeEmbedAdapter {
     this.disposed = true;
     this.playerGeneration += 1;
     this.stopProgressLoop();
+    this.cancelVideoCueWaiter('O adapter foi descartado durante a preparação do vídeo.');
+    if (this.playWaiter) {
+      this.finishPlayWaiter(this.playWaiter, new YouTubeOperationCancelledError('A retomada foi cancelada pelo descarte do adapter.'));
+    }
     this.activeTrack = null;
     // A rejeição continua disponível a quem aguarda stop(), mas não fica sem handler
     // caso o descarte aconteça enquanto nenhum chamador observa a operação.

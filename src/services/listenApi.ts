@@ -519,6 +519,29 @@ function buildPlaybackResolveBody(track: CatalogTrack) {
   };
 }
 
+function isExpiredPlaybackResolution(
+  resolution: PlaybackResolutionResponse,
+  now = Date.now(),
+): boolean {
+  if (resolution.modality !== 'LICENSED STREAM' || resolution.expiresAtUtc == null) {
+    return false;
+  }
+  const expiresAt = Date.parse(resolution.expiresAtUtc);
+  return !Number.isFinite(expiresAt) || expiresAt <= now;
+}
+
+function getPlaybackResolutionCacheTtl(
+  resolution: PlaybackResolutionResponse,
+  now = Date.now(),
+): number {
+  if (resolution.modality !== 'LICENSED STREAM' || resolution.expiresAtUtc == null) {
+    return 30 * 1000;
+  }
+  const expiresAt = Date.parse(resolution.expiresAtUtc);
+  if (!Number.isFinite(expiresAt)) return 0;
+  return Math.max(0, Math.min(30 * 1000, expiresAt - now));
+}
+
 export async function resolveTrackPlayback(
   track: CatalogTrack,
   signal?: AbortSignal,
@@ -527,7 +550,12 @@ export async function resolveTrackPlayback(
 
   const key = `playback:resolve:${getTrackKey(track)}`;
   const cached = readCache<PlaybackResolutionResponse>(key);
-  if (cached) return cached;
+  if (cached && !isExpiredPlaybackResolution(cached)) return cached;
+  responseCache.delete(key);
+
+  const generation = cacheGeneration;
+  const version = (keyVersions.get(key) ?? 0) + 1;
+  keyVersions.set(key, version);
 
   const res = await fetch(`${API_BASE_URL}/api/playback/resolve`, {
     method: 'POST',
@@ -545,7 +573,17 @@ export async function resolveTrackPlayback(
   );
   if (!data) return null;
 
-  writeCache(key, data, 30 * 1000);
+  const now = Date.now();
+  if (isExpiredPlaybackResolution(data, now)) return null;
+  const ttl = getPlaybackResolutionCacheTtl(data, now);
+  if (
+    ttl > 0 &&
+    !signal?.aborted &&
+    generation === cacheGeneration &&
+    keyVersions.get(key) === version
+  ) {
+    writeCache(key, data, ttl);
+  }
   return data;
 }
 

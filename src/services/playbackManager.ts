@@ -47,10 +47,10 @@ export interface PlaybackSnapshot {
 }
 
 export interface YouTubeEmbedAdapter {
-  loadTrack: (track: CatalogTrack, autoplay: boolean) => Promise<boolean> | boolean;
-  play: () => Promise<void> | void;
+  loadTrack: (track: CatalogTrack, autoplay: boolean, startSeconds?: number) => Promise<boolean> | boolean;
+  play: () => Promise<boolean | void> | boolean | void;
   pause: () => Promise<void> | void;
-  seek: (seconds: number) => Promise<void> | void;
+  seek: (seconds: number, expectedTrack?: CatalogTrack) => Promise<void> | void;
   stop: () => Promise<void> | void;
   setVolume: (volume0To100: number, muted: boolean) => void;
 }
@@ -106,13 +106,15 @@ export class PlaybackManager {
   private muted = false;
   private errorMessage: string | null = null;
   private currentSourceUrl: string | null = null;
+  private audioSourceRequestId: number | null = null;
   private activeObjectUrl: string | null = null;
   private fromLocalDisk = false;
 
   private requestSeq = 0;
   private activeController: AbortController | null = null;
   private embedAdapter: YouTubeEmbedAdapter | null = null;
-  private retriedExpiredStream = false;
+  private renewalFailureReportedForRequest: number | null = null;
+  private seekRequestSeq = 0;
 
   public constructor(options: PlaybackManagerOptions = {}) {
     this.options = options;
@@ -166,6 +168,7 @@ export class PlaybackManager {
 
   private beginOperation(): { requestId: number; signal: AbortSignal } {
     this.requestSeq += 1;
+    this.seekRequestSeq += 1;
     const requestId = this.requestSeq;
 
     if (this.activeController) {
@@ -180,6 +183,38 @@ export class PlaybackManager {
 
   private isStale(requestId: number, signal?: AbortSignal): boolean {
     return requestId !== this.requestSeq || Boolean(signal?.aborted);
+  }
+
+  private isCurrentAudioSource(): boolean {
+    return this.audioSourceRequestId !== null &&
+      this.audioSourceRequestId === this.requestSeq &&
+      this.currentTrack !== null;
+  }
+
+  private rejectLicensedStreamRetry(
+    track: CatalogTrack,
+    requestId: number,
+    signal?: AbortSignal,
+  ): boolean {
+    if (
+      this.isStale(requestId, signal) ||
+      !this.currentTrack ||
+      getTrackKey(this.currentTrack) !== getTrackKey(track) ||
+      this.modality !== 'LICENSED STREAM'
+    ) {
+      return false;
+    }
+
+    this.currentTime = Math.max(this.currentTime, this.audio.currentTime || 0);
+    const message = 'Esta fonte não possui um mecanismo autorizado para renovar a URL de áudio.';
+    this.state = 'error';
+    this.errorMessage = message;
+    if (this.renewalFailureReportedForRequest !== requestId) {
+      this.renewalFailureReportedForRequest = requestId;
+      this.options.onError?.(message, track);
+    }
+    this.emit();
+    return true;
   }
 
   private releaseActiveBlobUrl(keepUrl?: string | null): void {
@@ -212,6 +247,7 @@ export class PlaybackManager {
     }
     this.releaseActiveBlobUrl();
     this.currentSourceUrl = null;
+    this.audioSourceRequestId = null;
     this.fromLocalDisk = false;
   }
 
@@ -227,6 +263,7 @@ export class PlaybackManager {
   private attachAudioListeners(): void {
     this.audio.addEventListener('loadedmetadata', () => {
       if (
+        !this.isCurrentAudioSource() ||
         this.modality === 'YOUTUBE EMBED' ||
         !this.currentTrack ||
         this.state === 'resolving'
@@ -240,6 +277,7 @@ export class PlaybackManager {
 
     this.audio.addEventListener('timeupdate', () => {
       if (
+        !this.isCurrentAudioSource() ||
         this.modality === 'YOUTUBE EMBED' ||
         !this.currentTrack ||
         this.state === 'resolving'
@@ -253,7 +291,12 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('play', () => {
-      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack || this.audio.paused) return;
+      if (
+        !this.isCurrentAudioSource() ||
+        this.modality === 'YOUTUBE EMBED' ||
+        !this.currentTrack ||
+        this.audio.paused
+      ) return;
       this.errorMessage = null;
       this.state = 'playing';
       this.options.onPlay?.(this.currentTrack, this.modality, this.fromLocalDisk);
@@ -261,7 +304,7 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('pause', () => {
-      if (this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
+      if (!this.isCurrentAudioSource() || this.modality === 'YOUTUBE EMBED' || !this.currentTrack) return;
       if (!this.audio.paused) return;
       if (this.audio.ended) return;
       if (
@@ -279,6 +322,7 @@ export class PlaybackManager {
 
     this.audio.addEventListener('ended', () => {
       if (
+        !this.isCurrentAudioSource() ||
         this.modality === 'YOUTUBE EMBED' ||
         !this.audio.ended ||
         this.state === 'resolving' ||
@@ -294,7 +338,8 @@ export class PlaybackManager {
     });
 
     this.audio.addEventListener('error', () => {
-      if (this.modality === 'YOUTUBE EMBED') return;
+      if (!this.isCurrentAudioSource() || this.modality === 'YOUTUBE EMBED') return;
+      if (this.state === 'resolving' || this.state === 'loading') return;
       const code = this.audio.error?.code;
       if (code === MediaError.MEDIA_ERR_ABORTED) {
         return;
@@ -303,15 +348,9 @@ export class PlaybackManager {
       const track = this.currentTrack;
       if (!track) return;
 
-      if (
-        this.modality === 'LICENSED STREAM' &&
-        !this.retriedExpiredStream &&
-        this.options.resolveRemotePlayback
-      ) {
-        this.retriedExpiredStream = true;
-        void this.playTrack(track, { forceRemoteRetry: true });
-        return;
-      }
+      const requestId = this.requestSeq;
+      const signal = this.activeController?.signal;
+      if (signal && this.rejectLicensedStreamRetry(track, requestId, signal)) return;
 
       const msg = describeHtmlAudioError(this.audio.error);
       this.state = 'error';
@@ -405,7 +444,7 @@ export class PlaybackManager {
     if (getTrackKey(this.currentTrack) !== getTrackKey(track)) return;
     const targetTrack = track;
     this.currentTrack = targetTrack;
-    this.modality = 'UNAVAILABLE';
+    this.modality = 'YOUTUBE EMBED';
     this.state = kind === 'definitive' ? 'unavailable' : kind;
     this.errorMessage = message;
     if (kind === 'definitive') {
@@ -423,6 +462,8 @@ export class PlaybackManager {
     track: CatalogTrack,
     requestId: number,
     signal: AbortSignal,
+    autoplay = true,
+    initialPositionSeconds = 0,
   ): Promise<boolean> {
     if (!this.embedAdapter) return false;
     const videoId = extractYouTubeVideoId(track);
@@ -433,13 +474,21 @@ export class PlaybackManager {
     this.currentSourceUrl = `https://www.youtube-nocookie.com/embed/${videoId}`;
     this.fromLocalDisk = false;
     this.errorMessage = null;
-    this.state = 'loading';
+    this.state = autoplay ? 'loading' : 'paused';
     this.emit();
 
-    const loaded = await this.embedAdapter.loadTrack(track, true);
+    const loaded = await this.embedAdapter.loadTrack(
+      track,
+      autoplay,
+      autoplay ? undefined : Math.max(0, initialPositionSeconds),
+    );
     if (this.isStale(requestId, signal)) return false;
 
     if (!loaded) {
+      // The embed adapter may have reported a playback-start failure through its
+      // error callback. Keep that concrete error instead of replacing it with
+      // the generic unavailable result from the resolver path.
+      if (this.currentTrack === track && this.getSnapshot().state === 'error') return true;
       return false;
     }
 
@@ -448,16 +497,12 @@ export class PlaybackManager {
 
   public async playTrack(
     track: CatalogTrack,
-    opts: { forceRemoteRetry?: boolean; initialPositionSeconds?: number } = {},
+    opts: { initialPositionSeconds?: number } = {},
   ): Promise<void> {
     const { requestId, signal } = this.beginOperation();
     const isSameTrack =
       this.currentTrack !== null &&
       getTrackKey(this.currentTrack) === getTrackKey(track);
-
-    if (!opts.forceRemoteRetry) {
-      this.retriedExpiredStream = false;
-    }
 
     // Invalidate the previous audio before publishing the new track as resolving.
     // The pause listener ignores this transition because the manager is already
@@ -563,31 +608,9 @@ export class PlaybackManager {
       }
     }
 
-    // 3. Fallback de stream explícito ou YOUTUBE EMBED direto para faixas remotas
-    if (!track.isLocal && track.streamUrl && track.streamUrl.trim().length > 0) {
-      await this.loadHtmlAudioSource(
-        track,
-        track.streamUrl.trim(),
-        'LICENSED STREAM',
-        false,
-        false,
-        opts.initialPositionSeconds,
-        requestId,
-        signal,
-      );
-      return;
-    }
-
-    if (!track.isLocal && this.embedAdapter && extractYouTubeVideoId(track)) {
-      const ok = await this.tryLoadYouTubeEmbed(track, requestId, signal);
-      if (this.isStale(requestId, signal)) return;
-      if (ok) return;
-    }
-
-    // 4. Sem fonte reproduzível: mantém currentTrack selecionado em UNAVAILABLE
     this.markTrackUnavailable(
       track,
-      'Faixa indisponível para reprodução sem fonte local ou stream autorizado.',
+      'Não foi possível confirmar uma fonte autorizada para reproduzir esta faixa.',
       requestId,
       signal,
     );
@@ -598,11 +621,38 @@ export class PlaybackManager {
     positionSeconds = 0,
   ): Promise<void> {
     const { requestId, signal } = this.beginOperation();
+    this.audioSourceRequestId = null;
+    this.errorMessage = null;
+    this.state = 'resolving';
+    try {
+      this.audio.pause();
+    } catch {
+      // Ignore failures while pausing the previous session source.
+    }
+    this.emit();
+
+    try {
+      await this.stopEmbedAdapter(true);
+    } catch (err) {
+      if (this.isStale(requestId, signal)) return;
+      const message = err instanceof Error && err.message
+        ? `Não foi possível confirmar a parada da faixa anterior: ${err.message}`
+        : 'Não foi possível confirmar a parada da faixa anterior.';
+      // A parada não foi confirmada: mantenha a faixa publicada anterior no snapshot.
+      this.state = 'error';
+      this.errorMessage = message;
+      this.options.onError?.(message, track);
+      this.emit();
+      return;
+    }
+    if (this.isStale(requestId, signal)) return;
+
     this.currentTrack = track;
     this.currentTime = Math.max(0, positionSeconds);
     this.duration = track.durationSeconds > 0 ? track.durationSeconds : 0;
     this.errorMessage = null;
-    this.state = 'paused';
+    this.state = 'resolving';
+    this.emit();
 
     try {
       const localMatch = await getPlaybackAudioObjectUrl(track);
@@ -614,6 +664,7 @@ export class PlaybackManager {
       }
 
       if (localMatch?.url) {
+        this.audioSourceRequestId = requestId;
         this.releaseActiveBlobUrl(localMatch.url.startsWith('blob:') ? localMatch.url : null);
         if (localMatch.url.startsWith('blob:')) {
           this.activeObjectUrl = localMatch.url;
@@ -626,6 +677,7 @@ export class PlaybackManager {
         if (positionSeconds > 0) {
           this.audio.currentTime = positionSeconds;
         }
+        this.state = 'paused';
         this.emit();
         return;
       }
@@ -633,30 +685,94 @@ export class PlaybackManager {
       if (this.isStale(requestId, signal)) return;
     }
 
-    if (track.streamUrl && track.streamUrl.trim().length > 0) {
-      this.modality = 'LICENSED STREAM';
-      this.fromLocalDisk = false;
-      this.currentSourceUrl = track.streamUrl.trim();
-      this.audio.src = track.streamUrl.trim();
-      this.audio.load();
-      if (positionSeconds > 0) {
-        this.audio.currentTime = positionSeconds;
-      }
-    } else if (!track.isLocal && this.embedAdapter && extractYouTubeVideoId(track)) {
-      this.modality = 'YOUTUBE EMBED';
-      this.fromLocalDisk = false;
-      const videoId = extractYouTubeVideoId(track);
-      this.currentSourceUrl = videoId
-        ? `https://www.youtube-nocookie.com/embed/${videoId}`
-        : null;
-      void this.embedAdapter.loadTrack(track, false);
-    } else {
-      this.modality = 'UNAVAILABLE';
-      this.fromLocalDisk = false;
-      this.currentSourceUrl = null;
+    if (track.isLocal) {
+      this.markTrackUnavailable(
+        track,
+        'O arquivo local desta faixa não está disponível.',
+        requestId,
+        signal,
+      );
+      return;
     }
 
-    this.emit();
+    if (!this.options.resolveRemotePlayback) {
+      this.markTrackUnavailable(
+        track,
+        'Não foi possível confirmar uma fonte autorizada para restaurar esta faixa.',
+        requestId,
+        signal,
+      );
+      return;
+    }
+
+    let resolution: PlaybackResolutionResponse | null;
+    try {
+      resolution = await this.options.resolveRemotePlayback(track, signal);
+    } catch (err) {
+      if (this.isStale(requestId, signal)) return;
+      const message = err instanceof Error && err.message
+        ? err.message
+        : 'Não foi possível resolver a fonte desta faixa para a sessão.';
+      this.markTrackError(track, message, requestId, signal);
+      return;
+    }
+    if (this.isStale(requestId, signal)) return;
+
+    if (resolution?.available === false || resolution?.modality === 'UNAVAILABLE' || !resolution) {
+      this.markTrackUnavailable(
+        track,
+        resolution?.reason || 'Esta faixa não está disponível para restauração da sessão.',
+        requestId,
+        signal,
+      );
+      return;
+    }
+
+    if (resolution.modality === 'LICENSED STREAM' && resolution.streamUrl) {
+      await this.loadHtmlAudioSource(
+        track,
+        resolution.streamUrl,
+        'LICENSED STREAM',
+        false,
+        false,
+        positionSeconds,
+        requestId,
+        signal,
+        false,
+      );
+      return;
+    }
+
+    if (resolution.modality === 'YOUTUBE EMBED') {
+      let loaded: boolean;
+      try {
+        loaded = await this.tryLoadYouTubeEmbed(track, requestId, signal, false, positionSeconds);
+      } catch (err) {
+        if (this.isStale(requestId, signal)) return;
+        const message = err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível restaurar a posição da faixa incorporada.';
+        this.markTrackError(track, message, requestId, signal);
+        return;
+      }
+      if (this.isStale(requestId, signal)) return;
+      if (!loaded) {
+        this.markTrackUnavailable(
+          track,
+          resolution.reason || 'Não foi possível preparar o YouTube Embed para esta faixa.',
+          requestId,
+          signal,
+        );
+      }
+      return;
+    }
+
+    this.markTrackUnavailable(
+      track,
+      resolution.reason || 'Esta faixa não possui uma modalidade de reprodução válida.',
+      requestId,
+      signal,
+    );
   }
 
   private async loadHtmlAudioSource(
@@ -668,6 +784,7 @@ export class PlaybackManager {
     initialPositionSeconds: number | undefined,
     requestId: number,
     signal: AbortSignal,
+    autoplay = true,
   ): Promise<void> {
     if (this.isStale(requestId, signal)) {
       if (isBlobUrl) URL.revokeObjectURL(url);
@@ -680,10 +797,11 @@ export class PlaybackManager {
     }
 
     this.modality = modality;
+    this.audioSourceRequestId = requestId;
     this.currentSourceUrl = url;
     this.fromLocalDisk = fromLocalDisk;
     this.errorMessage = null;
-    this.state = 'loading';
+    this.state = autoplay ? 'loading' : 'paused';
     this.emit();
 
     this.audio.pause();
@@ -698,6 +816,8 @@ export class PlaybackManager {
       }
     }
 
+    if (!autoplay) return;
+
     try {
       await this.audio.play();
       if (this.isStale(requestId, signal)) return;
@@ -710,18 +830,7 @@ export class PlaybackManager {
         return;
       }
 
-      if (
-        modality === 'LICENSED STREAM' &&
-        !this.retriedExpiredStream &&
-        this.options.resolveRemotePlayback
-      ) {
-        this.retriedExpiredStream = true;
-        await this.playTrack(track, {
-          forceRemoteRetry: true,
-          initialPositionSeconds,
-        });
-        return;
-      }
+      if (this.rejectLicensedStreamRetry(track, requestId, signal)) return;
 
       const msg =
         err instanceof DOMException && err.name === 'NotAllowedError'
@@ -777,26 +886,76 @@ export class PlaybackManager {
         this.options.onPause?.(this.currentTime, this.currentTrack);
         this.emit();
       } else {
+        const requestId = this.requestSeq;
+        const trackKey = getTrackKey(this.currentTrack);
+        const signal = this.activeController?.signal;
         this.state = 'loading';
+        this.errorMessage = null;
         this.emit();
-        await this.embedAdapter.play();
+        try {
+          const resumed = await this.embedAdapter.play();
+          if (
+            this.isStale(requestId, signal) ||
+            !this.currentTrack ||
+            getTrackKey(this.currentTrack) !== trackKey
+          ) return;
+          if (resumed === false) {
+            throw new Error('O player incorporado não está disponível para retomar esta faixa.');
+          }
+        } catch (err) {
+          if (
+            this.isStale(requestId, signal) ||
+            !this.currentTrack ||
+            getTrackKey(this.currentTrack) !== trackKey
+          ) return;
+          const message = err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível retomar a reprodução pelo YouTube Embed.';
+          this.state = 'error';
+          this.errorMessage = message;
+          this.options.onError?.(message, this.currentTrack);
+          this.emit();
+        }
+      }
+      return;
+    }
+
+    const track = this.currentTrack;
+    if (
+      !track.isLocal &&
+      (this.audio.error || this.state === 'error' || this.state === 'unavailable')
+    ) {
+      if (this.modality === 'LICENSED STREAM') {
+        const requestId = this.requestSeq;
+        const signal = this.activeController?.signal;
+        this.rejectLicensedStreamRetry(track, requestId, signal);
+      } else if (this.modality === 'UNAVAILABLE') {
+        await this.playTrack(track, { initialPositionSeconds: this.currentTime });
       }
       return;
     }
 
     if (this.audio.paused || this.audio.error || this.state === 'unavailable') {
-      if (this.audio.error && this.currentTrack.streamUrl) {
-        this.audio.src = this.currentTrack.streamUrl;
-        this.audio.load();
-      }
+      const requestId = this.requestSeq;
+      const trackKey = getTrackKey(track);
       try {
         this.errorMessage = null;
         this.state = 'loading';
         this.emit();
         await this.audio.play();
+        if (
+          this.isStale(requestId) ||
+          !this.currentTrack ||
+          getTrackKey(this.currentTrack) !== trackKey
+        ) return;
         this.state = 'playing';
         this.emit();
       } catch (err) {
+        if (
+          this.isStale(requestId) ||
+          !this.currentTrack ||
+          getTrackKey(this.currentTrack) !== trackKey
+        ) return;
         const msg =
           err instanceof Error && err.message
             ? err.message
@@ -815,7 +974,10 @@ export class PlaybackManager {
     if (!Number.isFinite(seconds) || seconds < 0) return;
 
     if (this.modality === 'YOUTUBE EMBED' && this.embedAdapter) {
-      await this.embedAdapter.seek(seconds);
+      const seekRequestId = ++this.seekRequestSeq;
+      const track = this.currentTrack;
+      await this.embedAdapter.seek(seconds, track ?? undefined);
+      if (seekRequestId !== this.seekRequestSeq || this.currentTrack !== track) return;
       this.currentTime = seconds;
       this.emit();
       return;
@@ -857,30 +1019,14 @@ export class PlaybackManager {
       };
     }
 
-    if (this.options.checkRemoteAvailability) {
+    if (!track.isLocal && this.options.checkRemoteAvailability) {
       const controller = new AbortController();
-      const remote = await this.options
-        .checkRemoteAvailability(track, controller.signal)
-        .catch(() => null);
-      if (remote) return remote;
-    }
-
-    if (track.streamUrl && track.streamUrl.trim().length > 0) {
-      return {
-        provider: track.provider,
-        externalId: track.externalId,
-        available: true,
-        modality: 'LICENSED STREAM',
-      };
-    }
-
-    if (!track.isLocal && extractYouTubeVideoId(track)) {
-      return {
-        provider: track.provider,
-        externalId: track.externalId,
-        available: true,
-        modality: 'YOUTUBE EMBED',
-      };
+      try {
+        const remote = await this.options.checkRemoteAvailability(track, controller.signal);
+        if (remote) return remote;
+      } catch {
+        // A falha de consulta não comprova disponibilidade remota.
+      }
     }
 
     return {
@@ -888,7 +1034,7 @@ export class PlaybackManager {
       externalId: track.externalId,
       available: false,
       modality: 'UNAVAILABLE',
-      reason: 'Nenhuma fonte local ou remota disponível.',
+      reason: 'Não foi possível confirmar uma fonte remota para esta faixa.',
     };
   }
 
