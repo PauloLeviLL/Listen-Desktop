@@ -68,6 +68,7 @@ export interface CatalogTrack {
   durationSeconds: number;
   artworkUrl: string | null;
   streamUrl: string;
+  trackNumber?: number | null;
   isLocal?: boolean;
 }
 

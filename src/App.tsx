@@ -1507,7 +1507,7 @@ export function App() {
         setAlbumTracklistStatus('empty');
         notify('Este álbum não possui faixas carregadas');
       } else if (albumTracks.length > 0) {
-        setAlbumTracklistStatus('loaded');
+        setAlbumTracklistStatus(album.tracksLoaded === false ? 'partial' : 'loaded');
       } else {
         setAlbumTracklistStatus('error');
       }
@@ -2690,7 +2690,9 @@ export function App() {
                 <>
                 {albumTracklistStatus === 'partial' && (
                   <p className="mt-4 text-sm text-amber-200" role="status">
-                    {activeAlbum.tracks.length} de {activeAlbum.trackCount} faixas foram carregadas; a tracklist está incompleta.
+                    {activeAlbum.tracks.length >= activeAlbum.trackCount
+                      ? 'A tracklist está completa, mas algumas faixas ainda não têm fonte de reprodução.'
+                      : `${activeAlbum.tracks.length} de ${activeAlbum.trackCount} faixas foram carregadas; a tracklist está incompleta.`}
                     <button type="button" className="ml-2 underline" onClick={handleRetryAlbumTracklist}>Tentar novamente</button>
                   </p>
                 )}
