@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
+mod audio_output;
+
 #[derive(Default)]
 struct DownloadManagerState {
   active_tokens: Arc<Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
@@ -1622,6 +1624,16 @@ fn write_offline_library_state(app: AppHandle, json: String) -> Result<(), Strin
   Ok(())
 }
 
+#[tauri::command(async)]
+fn get_default_audio_output() -> Result<Option<audio_output::AudioOutputDevice>, String> {
+  audio_output::get_default_output()
+}
+
+#[tauri::command]
+fn open_bluetooth_settings() -> Result<(), String> {
+  audio_output::open_bluetooth_settings()
+}
+
 fn show_main_window(app: &AppHandle) {
   if let Some(window) = app.get_webview_window("main") {
     let _ = window.unminimize();
@@ -1720,9 +1732,15 @@ pub fn run() {
       list_downloaded_tracks,
       read_downloaded_track_bytes,
       read_offline_library_state,
-      write_offline_library_state
+      write_offline_library_state,
+      get_default_audio_output,
+      open_bluetooth_settings
     ])
     .setup(|app| {
+      if let Err(error) = audio_output::start_watching(app.handle().clone()) {
+        log::error!("{error}");
+      }
+
       if let Ok(dir) = downloads_dir(app.handle()) {
         if let Err(error) = reconcile_records_with_disk(&dir, &[], true) {
           log::error!("Falha ao reconciliar biblioteca offline: {error}");
