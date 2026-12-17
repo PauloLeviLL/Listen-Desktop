@@ -110,6 +110,28 @@ import {
   extractYouTubeVideoId,
   ListenYouTubeEmbedAdapter,
 } from './services/youtubeEmbedAdapter';
+import { NavigationHistory, type NavigationAvailability } from './services/navigationHistory';
+
+type AppNavigationLocation =
+  | { type: 'catalog'; section: SectionTab; searchQuery: string }
+  | { type: 'album'; album: RecommendedAlbum }
+  | { type: 'artist'; name: string }
+  | { type: 'public-user'; username: string }
+  | { type: 'playlist'; id: string }
+  | { type: 'create-playlist' }
+  | { type: 'account' };
+
+function getAppNavigationKey(location: AppNavigationLocation): string {
+  switch (location.type) {
+    case 'catalog': return `catalog:${location.section}`;
+    case 'album': return `album:${location.album.id}`;
+    case 'artist': return `artist:${location.name.toLocaleLowerCase()}`;
+    case 'public-user': return `public-user:${location.username.toLocaleLowerCase()}`;
+    case 'playlist': return `playlist:${location.id}`;
+    case 'create-playlist': return 'create-playlist';
+    case 'account': return 'account';
+  }
+}
 
 const EMPTY_OVERVIEW: CatalogSearchOverview = {
   query: '',
@@ -133,6 +155,15 @@ function createLoadingArtistProfile(name: string, avatarUrl = ''): ArtistProfile
 }
 
 export function App() {
+  const [appNavigation] = useState(() => typeof window === 'undefined'
+    ? null
+    : new NavigationHistory(window.history, window, getAppNavigationKey));
+  const [navigationAvailability, setNavigationAvailability] = useState<NavigationAvailability>({
+    canGoBack: false,
+    canGoForward: false,
+  });
+  const restoringNavigationKeyRef = useRef<string | null>(null);
+  const restoreNavigationHandlerRef = useRef<(location: AppNavigationLocation) => void>(() => {});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const lastPanelRef = useRef<PanelTab>('nowPlaying');
   const reportedCompletionKeyRef = useRef<string | null>(null);
@@ -2340,6 +2371,87 @@ export function App() {
     offlineSnapshot.downloadedRecords,
   ]);
 
+  const navigationLocation = useMemo<AppNavigationLocation>(() => {
+    if (accountSettingsOpen) return { type: 'account' };
+    if (activePublicUsername) return { type: 'public-user', username: activePublicUsername };
+    if (activeAlbum) return { type: 'album', album: activeAlbum };
+    if (activeArtist) return { type: 'artist', name: activeArtist.name };
+    if (activePlaylist) return { type: 'playlist', id: activePlaylist.id };
+    if (creatingPlaylistPage) return { type: 'create-playlist' };
+    return { type: 'catalog', section, searchQuery };
+  }, [accountSettingsOpen, activePublicUsername, activeAlbum, activeArtist, activePlaylist, creatingPlaylistPage, section, searchQuery]);
+  const navigationLocationRef = useRef(navigationLocation);
+
+  const handleRestoreNavigation = useCallback(async (location: AppNavigationLocation) => {
+    setAccountSettingsOpen(false);
+    handleClosePublicUser();
+
+    switch (location.type) {
+      case 'album':
+        handleOpenAlbum(location.album, false);
+        break;
+      case 'artist':
+        await handleOpenArtist(location.name);
+        break;
+      case 'public-user':
+        await handleOpenPublicUser(location.username);
+        break;
+      case 'playlist':
+        restoringNavigationKeyRef.current = getAppNavigationKey(location);
+        await handleSelectPlaylist(location.id);
+        restoringNavigationKeyRef.current = null;
+        break;
+      case 'create-playlist':
+        handleOpenCreatePlaylistPage();
+        break;
+      case 'account':
+        setActiveAlbum(null);
+        setActiveArtist(null);
+        setActivePlaylist(null);
+        setCreatingPlaylistPage(false);
+        setAccountSettingsOpen(Boolean(currentUser));
+        break;
+      case 'catalog':
+        setActiveAlbum(null);
+        setActiveArtist(null);
+        setIsArtistLoading(false);
+        setActivePlaylist(null);
+        setCreatingPlaylistPage(false);
+        setAccountSettingsOpen(false);
+        handleSearchChange(location.searchQuery);
+        handleSectionChange(location.section);
+        break;
+    }
+  }, [currentUser, handleClosePublicUser, handleOpenAlbum, handleOpenArtist, handleOpenPublicUser, handleSelectPlaylist, handleOpenCreatePlaylistPage, handleSearchChange, handleSectionChange]);
+
+  useEffect(() => {
+    navigationLocationRef.current = navigationLocation;
+  }, [navigationLocation]);
+
+  useEffect(() => {
+    restoreNavigationHandlerRef.current = (location) => { void handleRestoreNavigation(location); };
+  }, [handleRestoreNavigation]);
+
+  useEffect(() => {
+    const navigation = appNavigation;
+    if (!navigation) return;
+    navigation.initialize(
+      navigationLocationRef.current,
+      (location) => restoreNavigationHandlerRef.current(location),
+      setNavigationAvailability,
+    );
+    return () => navigation.dispose();
+  }, [appNavigation]);
+
+  useEffect(() => {
+    const navigation = appNavigation;
+    if (!navigation) return;
+    const pendingKey = restoringNavigationKeyRef.current;
+    if (pendingKey && pendingKey !== getAppNavigationKey(navigationLocation)) return;
+    if (pendingKey) restoringNavigationKeyRef.current = null;
+    navigation.navigate(navigationLocation);
+  }, [appNavigation, navigationLocation]);
+
   return (
     <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
       <div
@@ -2358,6 +2470,10 @@ export function App() {
           searchQuery={searchQuery}
           searchInputRef={searchInputRef}
           currentUser={currentUser}
+          canGoBack={navigationAvailability.canGoBack}
+          canGoForward={navigationAvailability.canGoForward}
+          onNavigateBack={() => appNavigation?.back()}
+          onNavigateForward={() => appNavigation?.forward()}
           onSearchChange={handleSearchChange}
           onClearSearch={() => handleSearchChange('')}
           onHomeClick={() => {

@@ -33,6 +33,10 @@ export interface TopBarProps {
   onOpenAuth: () => void;
   onOpenOwnProfile?: () => void;
   onLogout: () => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onNavigateBack: () => void;
+  onNavigateForward: () => void;
 }
 
 export function TopBar({
@@ -49,6 +53,10 @@ export function TopBar({
   onOpenAuth,
   onOpenOwnProfile,
   onLogout,
+  canGoBack,
+  canGoForward,
+  onNavigateBack,
+  onNavigateForward,
 }: TopBarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -146,14 +154,16 @@ export function TopBar({
           <IconButton
             label="Voltar no histórico do navegador"
             size="md"
-            onClick={() => window.history.back()}
+            disabled={!canGoBack}
+            onClick={onNavigateBack}
           >
             <ChevronLeft className="size-4.5" />
           </IconButton>
           <IconButton
             label="Avançar no histórico do navegador"
             size="md"
-            onClick={() => window.history.forward()}
+            disabled={!canGoForward}
+            onClick={onNavigateForward}
           >
             <ChevronRight className="size-4.5" />
           </IconButton>
