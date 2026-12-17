@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 
 @property --player-progress-color {
@@ -14,7 +15,9 @@
   --color-gunmetal: #222226;
   --color-iron-grey: #343a40;
   --color-pale-slate: #a1a1aa;
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, sans-serif;
 
   --text-2xs: 0.6875rem;
   --text-xs: 0.8125rem;
@@ -27,6 +30,10 @@
   --text-4xl: 2.5rem;
   --text-5xl: 3.25rem;
 }
+
+/* =========================================================
+   BASE
+   ========================================================= */
 
 @layer base {
   :root {
@@ -76,34 +83,47 @@
     stroke-width: 1.8;
   }
 
-  ::-webkit-scrollbar {
+  *::-webkit-scrollbar {
     width: 7px;
     height: 7px;
   }
-  ::-webkit-scrollbar-track {
+
+  *::-webkit-scrollbar-track {
     background: transparent;
   }
-  ::-webkit-scrollbar-thumb {
+
+  *::-webkit-scrollbar-thumb {
     background: rgb(255 255 255 / 0.14);
     border-radius: 9999px;
   }
-  ::-webkit-scrollbar-thumb:hover {
+
+  *::-webkit-scrollbar-thumb:hover {
     background: rgb(255 255 255 / 0.24);
   }
 }
 
+/* =========================================================
+   UTILITIES
+   ========================================================= */
+
 @utility no-scrollbar {
   scrollbar-width: none;
+
   &::-webkit-scrollbar {
     display: none;
   }
 }
+
+/* =========================================================
+   ANIMATIONS
+   ========================================================= */
 
 @keyframes eq-bar {
   0%,
   100% {
     transform: scaleY(0.35);
   }
+
   50% {
     transform: scaleY(1);
   }
@@ -114,61 +134,30 @@
   12% {
     transform: translateX(0);
   }
+
   88%,
   100% {
     transform: translateX(-50%);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .eq-bar-live {
-    animation: none !important;
-  }
-  .now-playing-title-track {
-    animation: none !important;
-    will-change: auto;
-  }
-  .range::-webkit-slider-thumb,
-  .range::-moz-range-thumb {
-    transition: none !important;
-  }
-  .player-range::-webkit-slider-runnable-track {
-    background: linear-gradient(
-      to right,
-      var(--player-progress-color, #fff) var(--fill, 0%),
-      rgb(255 255 255 / 0.16) var(--fill, 0%)
-    );
-  }
-  .player-range::-webkit-slider-thumb,
-  .player-range::-moz-range-thumb {
-    background: var(--player-progress-color, #fff);
-    transition: opacity 0.15s, transform 0.15s;
-  }
-  .player-range {
-    transition: --player-progress-color 700ms ease-out;
-  }
-  .player-range::-moz-range-track {
-    background: rgb(255 255 255 / 0.16);
-  }
-  .player-range::-moz-range-progress {
-    background: var(--player-progress-color, #fff);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .player-range {
-      transition: none;
-    }
-  }
-}
+/* =========================================================
+   COMPONENTS
+   ========================================================= */
 
 @layer components {
   .catalog-panel-gradient {
     background: transparent;
   }
 
+  /* Equalizer */
+
   .eq-bar-live {
     transform-origin: bottom;
     animation: eq-bar 0.85s ease-in-out infinite;
   }
+
+  /* Now Playing - Music Title */
 
   .now-playing-title-viewport {
     display: block;
@@ -188,7 +177,8 @@
   .now-playing-title-track {
     display: inline-flex;
     width: max-content;
-    animation: now-playing-title-marquee var(--now-playing-marquee-duration) linear infinite;
+    animation: now-playing-title-marquee
+      var(--now-playing-marquee-duration) linear infinite;
     will-change: transform;
   }
 
@@ -196,6 +186,47 @@
     flex: none;
     padding-inline-end: 2rem;
   }
+
+  /* Audio Output - Device Name */
+
+  .device-name-viewport {
+    position: relative;
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .device-name-measure {
+    position: absolute;
+    visibility: hidden;
+    width: max-content;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .device-name-static {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
+  }
+
+  .device-name-track {
+    display: inline-flex;
+    width: max-content;
+    animation: now-playing-title-marquee
+      var(--now-playing-marquee-duration) linear infinite;
+    will-change: transform;
+  }
+
+  .device-name-copy {
+    flex: none;
+    padding-inline-end: 2rem;
+  }
+
+  /* Audio Progress and Volume Ranges */
 
   .range {
     -webkit-appearance: none;
@@ -206,6 +237,7 @@
     background: transparent;
     cursor: pointer;
   }
+
   .range::-webkit-slider-runnable-track {
     height: 5px;
     border-radius: 9999px;
@@ -215,6 +247,7 @@
       rgb(255 255 255 / 0.16) var(--fill, 0%)
     );
   }
+
   .range::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
@@ -225,23 +258,29 @@
     border-radius: 9999px;
     background: #fff;
     opacity: 0;
-    transition: opacity 0.15s, transform 0.15s;
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
   }
+
   .range:hover::-webkit-slider-thumb,
   .range:focus-visible::-webkit-slider-thumb {
     opacity: 1;
     transform: scale(1.08);
   }
+
   .range::-moz-range-track {
     height: 5px;
     border-radius: 9999px;
     background: rgb(255 255 255 / 0.16);
   }
+
   .range::-moz-range-progress {
     height: 5px;
     border-radius: 9999px;
     background: #fff;
   }
+
   .range::-moz-range-thumb {
     width: 14px;
     height: 14px;
@@ -251,8 +290,27 @@
     opacity: 0;
     transition: opacity 0.15s;
   }
+
   .range:hover::-moz-range-thumb,
   .range:focus-visible::-moz-range-thumb {
     opacity: 1;
+  }
+}
+
+/* =========================================================
+   REDUCED MOTION
+   ========================================================= */
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar-live,
+  .now-playing-title-track,
+  .device-name-track {
+    animation: none !important;
+    will-change: auto;
+  }
+
+  .range::-webkit-slider-thumb,
+  .range::-moz-range-thumb {
+    transition: none !important;
   }
 }

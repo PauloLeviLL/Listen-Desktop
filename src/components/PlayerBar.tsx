@@ -1,6 +1,15 @@
-import type { CSSProperties } from 'react';
+
 import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
+import {
+  AudioLines,
   Heart,
+  Headphones,
   ListMusic,
   MicVocal,
   PanelRight,
@@ -28,6 +37,9 @@ import type { PanelTab } from './NowPlayingPanel.tsx';
 import { IconButton } from './ui/icon-button.tsx';
 import { FollowedLikersIndicator } from './FollowedLikersIndicator.tsx';
 import type { AlbumArtworkTheme } from '../utils/albumArtworkTheme.ts';
+import { useAudioOutputDevice } from '../hooks/useAudioOutputDevice.ts';
+import { openBluetoothSettings } from '../services/audioOutputDevice.ts';
+import { isTauriRuntime } from '../services/mediaStorage.ts';
 
 function fillStyle(percent: number): CSSProperties {
   const safe = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
@@ -91,12 +103,96 @@ export function PlayerBar({
   onChangeVolume,
   onOpenUser,
 }: PlayerBarProps) {
+  const audioOutput = useAudioOutputDevice();
+
+  // Referências do marquee do dispositivo de áudio.
+  const audioOutputViewportRef = useRef<HTMLSpanElement | null>(null);
+  const audioOutputMeasureRef = useRef<HTMLSpanElement | null>(null);
+
+  const [audioOutputMarquee, setAudioOutputMarquee] = useState({
+    enabled: false,
+    duration: 0,
+  });
+
+  useLayoutEffect(() => {
+    const viewport = audioOutputViewportRef.current;
+    const measureText = audioOutputMeasureRef.current;
+
+    if (!viewport || !measureText || !audioOutput) {
+      setAudioOutputMarquee({ enabled: false, duration: 0 });
+      return;
+    }
+
+    const reducedMotion = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    );
+
+    const measure = () => {
+      const textWidth = measureText.scrollWidth;
+      const distance = textWidth - viewport.clientWidth;
+      const enabled = !reducedMotion.matches && distance > 1;
+
+      const cycleDistance = textWidth + 32;
+      const animationDuration = Math.max(
+        4,
+        (cycleDistance / 32) / 0.76,
+      );
+
+      setAudioOutputMarquee((current) =>
+        current.enabled === enabled &&
+        current.duration === animationDuration
+          ? current
+          : {
+              enabled,
+              duration: animationDuration,
+            },
+      );
+    };
+
+    measure();
+
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(measure);
+
+    observer?.observe(viewport);
+    observer?.observe(measureText);
+
+    window.addEventListener('resize', measure);
+    reducedMotion.addEventListener('change', measure);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+      reducedMotion.removeEventListener('change', measure);
+    };
+  }, [audioOutput]);
+
+  const [audioSettingsError, setAudioSettingsError] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+
+    console.info(
+      `[AudioOutput] PlayerBar committed=${
+        audioOutput
+          ? `endpoint_visible kind=${audioOutput.kind}`
+          : 'no_endpoint'
+      }`,
+    );
+  }, [audioOutput]);
+
   const maxDuration = duration > 0 ? duration : track?.durationSeconds ?? 0;
   const clampedTime = Math.min(currentTime, maxDuration || currentTime);
-  const progress = maxDuration > 0 ? (clampedTime / maxDuration) * 100 : 0;
+  const progress =
+    maxDuration > 0 ? (clampedTime / maxDuration) * 100 : 0;
 
   const isResolvingOrLoading =
     playbackState === 'resolving' || playbackState === 'loading';
+
   const isUnavailableOrError =
     playbackState === 'unavailable' || playbackState === 'error';
 
@@ -114,14 +210,53 @@ export function PlayerBar({
       : repeat === 'all'
         ? 'Repetir: todas'
         : 'Repetir: faixa atual';
-  const VolumeIcon = muted || volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
 
-  const playerThemeStyle = track && artworkTheme
-    ? { backgroundColor: artworkTheme.lyricsAccent }
-    : undefined;
-  const progressThemeStyle = track && artworkTheme
-    ? { '--player-progress-color': `color-mix(in srgb, ${artworkTheme.base} 48%, white)` } as CSSProperties
-    : undefined;
+  const VolumeIcon =
+    muted || volume === 0
+      ? VolumeX
+      : volume < 50
+        ? Volume1
+        : Volume2;
+
+  const AudioOutputIcon =
+    audioOutput?.kind === 'headphones'
+      ? Headphones
+      : audioOutput?.kind === 'speaker'
+        ? Speaker
+        : audioOutput
+          ? AudioLines
+          : Speaker;
+
+  const handleConnectAudioDevice = async () => {
+    setAudioSettingsError(null);
+
+    if (!isTauriRuntime()) return;
+
+    try {
+      await openBluetoothSettings();
+    } catch (error) {
+      console.error(
+        '[AudioOutput] Failed to open Windows Bluetooth settings.',
+        error,
+      );
+
+      setAudioSettingsError(
+        'Não foi possível abrir as configurações Bluetooth do Windows.',
+      );
+    }
+  };
+
+  const playerThemeStyle =
+    track && artworkTheme
+      ? { backgroundColor: artworkTheme.lyricsAccent }
+      : undefined;
+
+  const progressThemeStyle =
+    track && artworkTheme
+      ? {
+          '--player-progress-color': `color-mix(in srgb, ${artworkTheme.base} 48%, white)`,
+        } as CSSProperties
+      : undefined;
 
   return (
     <footer className="shrink-0 bg-canvas px-2.5 pb-2.5">
@@ -129,24 +264,26 @@ export function PlayerBar({
         style={playerThemeStyle}
         className="grid h-22 grid-cols-[minmax(0,1fr)_minmax(0,1.65fr)_minmax(0,1fr)] items-center gap-3.5 rounded-xl border border-white/10 bg-[#0d0d10] px-3.5 transition-[background-color] duration-700 ease-out sm:gap-4.5 sm:px-5 motion-reduce:transition-none"
       >
+        {/* Informações da faixa */}
         <div className="flex min-w-0 items-center gap-3 sm:gap-3.5">
           <AlbumArt
             artworkUrl={track?.artworkUrl}
             alt={track?.title ?? ''}
             className="size-12 shrink-0 rounded-md sm:size-13.5"
           />
+
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold text-white">
               {track ? track.title : 'Nenhuma faixa tocando'}
             </div>
+
             <div
               title={secondaryLabel}
-              className={`truncate text-xs ${
-                'text-white'
-              }`}
+              className="truncate text-xs text-white"
             >
               {secondaryLabel}
             </div>
+
             <FollowedLikersIndicator
               data={followedTrackLikers}
               onOpenUser={onOpenUser}
@@ -156,6 +293,7 @@ export function PlayerBar({
               textTone="white"
             />
           </div>
+
           {track && !track.isLocal && (
             <IconButton
               label={isLiked ? 'Remover das curtidas' : 'Curtir faixa'}
@@ -163,21 +301,31 @@ export function PlayerBar({
               active={isLiked}
               onClick={() => onToggleLike(track)}
             >
-              <Heart className={`size-4.5 ${isLiked ? 'fill-white text-white' : ''}`} />
+              <Heart
+                className={`size-4.5 ${
+                  isLiked ? 'fill-white text-white' : ''
+                }`}
+              />
             </IconButton>
           )}
         </div>
 
+        {/* Controles de reprodução */}
         <div className="flex min-w-0 flex-col items-center gap-2">
           <div className="flex items-center gap-2.5 sm:gap-4">
             <IconButton
-              label={shuffle ? 'Ordem aleatória: ligada' : 'Ordem aleatória: desligada'}
+              label={
+                shuffle
+                  ? 'Ordem aleatória: ligada'
+                  : 'Ordem aleatória: desligada'
+              }
               size="md"
               active={shuffle}
               onClick={onToggleShuffle}
             >
               <Shuffle className="size-4.5" />
             </IconButton>
+
             <IconButton
               label="Anterior"
               size="md"
@@ -187,6 +335,7 @@ export function PlayerBar({
             >
               <SkipBack className="size-4.5 fill-current" />
             </IconButton>
+
             <button
               type="button"
               disabled={!track}
@@ -200,6 +349,7 @@ export function PlayerBar({
                 <Play className="ml-0.5 size-4.5 fill-current" />
               )}
             </button>
+
             <IconButton
               label="Próxima"
               size="md"
@@ -209,6 +359,7 @@ export function PlayerBar({
             >
               <SkipForward className="size-4.5 fill-current" />
             </IconButton>
+
             <IconButton
               label={repeatLabel}
               size="md"
@@ -223,10 +374,12 @@ export function PlayerBar({
             </IconButton>
           </div>
 
+          {/* Barra de progresso */}
           <div className="flex w-full max-w-2xl items-center gap-2.5">
             <span className="w-10 text-right text-xs tabular-nums text-white">
               {formatTime(clampedTime)}
             </span>
+
             <input
               type="range"
               className="range player-range min-w-0 flex-1"
@@ -236,16 +389,23 @@ export function PlayerBar({
               max={maxDuration > 0 ? maxDuration : 100}
               step={1}
               value={clampedTime}
-              onChange={(e) => onSeek(Number(e.currentTarget.value))}
-              style={{ ...fillStyle(progress), ...(progressThemeStyle ?? {}) }}
+              onChange={(event) =>
+                onSeek(Number(event.currentTarget.value))
+              }
+              style={{
+                ...fillStyle(progress),
+                ...(progressThemeStyle ?? {}),
+              }}
             />
+
             <span className="w-10 text-xs tabular-nums text-white">
               {formatTime(maxDuration)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-1.5">
+        {/* Controles do lado direito */}
+        <div className="relative flex items-center justify-end gap-1.5">
           <IconButton
             label="Detalhes da faixa atual"
             size="md"
@@ -254,6 +414,7 @@ export function PlayerBar({
           >
             <MicVocal className="size-4.5" />
           </IconButton>
+
           <IconButton
             label="Fila de reprodução"
             size="md"
@@ -262,15 +423,36 @@ export function PlayerBar({
           >
             <ListMusic className="size-4.5" />
           </IconButton>
+
           <span className="hidden md:inline-flex">
-            <IconButton label="Conectar a um dispositivo" size="md">
-              <Speaker className="size-4.5" />
+            <IconButton
+              label={
+                audioOutput
+                  ? `Saída de áudio: ${audioOutput.name}`
+                  : audioSettingsError ?? 'Conectar a um dispositivo'
+              }
+              size="md"
+              onClick={handleConnectAudioDevice}
+            >
+              <AudioOutputIcon className="size-4.5 shrink-0" />
             </IconButton>
+
+            {audioSettingsError && (
+              <span className="sr-only" role="status">
+                {audioSettingsError}
+              </span>
+            )}
           </span>
+
           <div className="ml-1 hidden items-center gap-1.5 sm:flex">
-            <IconButton label={muted ? 'Ativar som' : 'Silenciar'} size="md" onClick={onToggleMute}>
+            <IconButton
+              label={muted ? 'Ativar som' : 'Silenciar'}
+              size="md"
+              onClick={onToggleMute}
+            >
               <VolumeIcon className="size-4.5" />
             </IconButton>
+
             <input
               type="range"
               className="range w-24 lg:w-28"
@@ -279,19 +461,83 @@ export function PlayerBar({
               max={100}
               step={1}
               value={muted ? 0 : volume}
-              onChange={(e) => onChangeVolume(Number(e.currentTarget.value))}
+              onChange={(event) =>
+                onChangeVolume(Number(event.currentTarget.value))
+              }
               style={fillStyle(muted ? 0 : volume)}
             />
           </div>
+
           <span className="hidden xl:inline-flex">
             <IconButton
-              label={panel === null ? 'Mostrar painel lateral' : 'Ocultar painel lateral'}
+              label={
+                panel === null
+                  ? 'Mostrar painel lateral'
+                  : 'Ocultar painel lateral'
+              }
               size="md"
               onClick={onToggleSidebarPanel}
             >
               <PanelRight className="size-4.5" />
             </IconButton>
           </span>
+
+          {/* Nome da saída de áudio com marquee */}
+          {audioOutput && (
+            <div
+              title={audioOutput.name}
+              className="absolute right-14 top-full mt-0.5 flex max-w-44 items-center justify-end gap-1.5 text-2xs text-zinc-500"
+            >
+              <AudioOutputIcon
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+
+              <span
+                ref={audioOutputViewportRef}
+                className="device-name-viewport min-w-0"
+              >
+                {/* Medidor permanente: não é substituído pelo marquee */}
+                <span
+                  ref={audioOutputMeasureRef}
+                  className="device-name-measure"
+                  aria-hidden="true"
+                >
+                  {audioOutput.name}
+                </span>
+
+                {audioOutputMarquee.enabled ? (
+                  <span
+                    key={audioOutput.name}
+                    className="device-name-track"
+                    style={
+                      {
+                        '--now-playing-marquee-duration': `${audioOutputMarquee.duration}s`,
+                      } as CSSProperties
+                    }
+                  >
+                    <span
+                      className="device-name-copy"
+                      aria-hidden="true"
+                    >
+                      {audioOutput.name}
+                    </span>
+
+                    <span
+                      className="device-name-copy"
+                      aria-hidden="true"
+                    >
+                      {audioOutput.name}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="device-name-static">
+                    {audioOutput.name}
+                  </span>
+                )}
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </footer>
